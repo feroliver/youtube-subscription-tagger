@@ -5,10 +5,20 @@ from flask import Flask, render_template, request, jsonify
 import database as db
 import youtube_api as yt
 import os
+import threading
+import time
 import urllib.parse
 from version import __version__, __release_date__
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+
+NEWS_TAG = 'news'
+NEWS_WINDOW_HOURS = 48
+NEWS_CACHE_TTL_SECONDS = 5 * 60
+
+# Cache en memoria de los videos de canales "news", para no gastar cuota en cada recarga
+_news_cache = {"fetched_at": 0.0, "videos": None, "channel_ids": frozenset()}
+_news_cache_lock = threading.Lock()
 
 app = Flask(__name__)
 app.secret_key = os.environ.get('FLASK_SECRET_KEY', 'dev-secret-key-replace-in-prod')
@@ -178,6 +188,103 @@ def favorites_new_videos():
         last_check=last_check,
         used_cache=used_cache,
         view_mode=view_mode
+    )
+
+
+def fetch_news_videos(force=False):
+    """Returns (videos, channel_count, warning_message) for channels tagged NEWS_TAG.
+
+    Only videos published in the last NEWS_WINDOW_HOURS hours are included.
+    Results are cached in memory for NEWS_CACHE_TTL_SECONDS unless force=True.
+    """
+    cutoff = yt.utc_iso_hours_ago(NEWS_WINDOW_HOURS)
+    news_channels = db.get_channels_by_tag(NEWS_TAG)
+    channel_ids = {channel['channel_id'] for channel in news_channels}
+
+    with _news_cache_lock:
+        cached_videos = _news_cache["videos"]
+        cache_is_fresh = (
+            cached_videos is not None
+            and time.time() - _news_cache["fetched_at"] < NEWS_CACHE_TTL_SECONDS
+            and _news_cache["channel_ids"] == frozenset(channel_ids)
+        )
+        if not force and cache_is_fresh:
+            videos = [
+                video for video in cached_videos
+                if video.get('channel_id') in channel_ids and (video.get('published_at') or '') > cutoff
+            ]
+            return videos, len(news_channels), None
+
+    if not news_channels:
+        return [], 0, None
+
+    service = yt.get_authenticated_service()
+    if not service:
+        return [], len(news_channels), "No se pudo conectar con YouTube (autenticación)."
+
+    videos = []
+    for channel in news_channels:
+        channel_videos = yt.get_new_videos_for_channel(
+            service,
+            channel_id=channel['channel_id'],
+            channel_title=channel['title'],
+            published_after=cutoff,
+            max_pages=1
+        )
+        if channel_videos is None:
+            warning = yt.build_user_facing_error_message(
+                "No se pudieron consultar los videos de YouTube.",
+                error_context='favorite_videos'
+            )
+            return videos, len(news_channels), warning
+        videos.extend(channel_videos)
+
+    with _news_cache_lock:
+        _news_cache["videos"] = videos
+        _news_cache["fetched_at"] = time.time()
+        _news_cache["channel_ids"] = frozenset(channel_ids)
+
+    return videos, len(news_channels), None
+
+
+@app.route('/api/news/count')
+def news_count():
+    videos, channel_count, warning = fetch_news_videos()
+    return jsonify({
+        "success": warning is None,
+        "count": len(videos),
+        "channel_count": channel_count,
+        "window_hours": NEWS_WINDOW_HOURS,
+        "message": warning
+    })
+
+
+@app.route('/news')
+def news_videos():
+    videos, channel_count, warning = fetch_news_videos(force=True)
+    # Canal alfabético y, dentro de cada canal, el video más reciente primero
+    videos = sorted(videos, key=lambda video: video.get('published_at') or '', reverse=True)
+    videos = sorted(videos, key=lambda video: (video.get('channel_title') or '').lower())
+    videos_by_channel = group_videos_by_channel(videos)
+
+    if channel_count == 0:
+        empty_message = f"No hay canales con el tag “{NEWS_TAG}”. Agregá ese tag a tus canales de noticias."
+    else:
+        empty_message = f"No hay videos nuevos en las últimas {NEWS_WINDOW_HOURS} horas."
+
+    return render_template(
+        'favorites_new.html',
+        page_title=f"News (últimas {NEWS_WINDOW_HOURS} h)",
+        tab_title='News',
+        videos_by_channel=videos_by_channel,
+        total_new_videos=len(videos),
+        total_channels=len(videos_by_channel),
+        warning_message=warning,
+        last_check=None,
+        used_cache=False,
+        view_mode='channel',
+        show_day_filters=False,
+        empty_message=empty_message
     )
 
 

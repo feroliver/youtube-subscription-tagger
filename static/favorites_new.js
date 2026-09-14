@@ -88,7 +88,8 @@
         totalChannelsEl.textContent = String(channelCount);
 
         if (!totalVideos) {
-            resultsContainer.innerHTML = '<p>No hay videos nuevos para mostrar en este momento.</p>';
+            const emptyMessage = resultsContainer.dataset.emptyMessage || 'No hay videos nuevos para mostrar en este momento.';
+            resultsContainer.innerHTML = `<p>${escapeHtml(emptyMessage)}</p>`;
             return;
         }
 

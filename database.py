@@ -189,6 +189,18 @@ def get_favorite_channels(min_rating=4):
     return favorites
 
 
+def get_channels_by_tag(tag):
+    """Retrieves channels that have the given tag (case-insensitive), ordered by title."""
+    wanted = (tag or '').strip().lower()
+    if not wanted:
+        return []
+    channels = [
+        channel for channel in get_all_channels()
+        if any((t or '').strip().lower() == wanted for t in channel.get('tags', []))
+    ]
+    return sorted(channels, key=lambda channel: (channel.get('title') or '').lower())
+
+
 def get_unique_tags():
     """Retrieves a list of all unique tags used across all channels."""
     all_channels = get_all_channels()

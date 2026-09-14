@@ -29,12 +29,19 @@
             <h1>Canales Suscriptos de: {{ user_channel_title if user_channel_title else 'Ti' }}</h1>
             <span class="version-badge">v{{ version }} · {{ release_date }}</span>
         </div>
+        <a href="https://www.youtube.com/" class="youtube-link-button" target="_blank" rel="noopener noreferrer" title="Abrir YouTube en una pestaña nueva">
+            <svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18"><path class="yt-logo-bg" d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2 31.3 31.3 0 0 0 0 12a31.3 31.3 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1A31.3 31.3 0 0 0 24 12a31.3 31.3 0 0 0-.5-5.8Z"/><path class="yt-logo-play" d="M9.6 15.6 15.8 12 9.6 8.4v7.2Z"/></svg>
+            YouTube
+        </a>
         <button id="refresh-button">Refresh from YouTube</button>
         <a href="{{ url_for('favorites_new_videos') }}" class="favorites-link-button">
             Nuevos de favoritos
             <span class="favorites-count">{{ favorites_new_count }}</span>
         </a>
-        <button id="new-channels-button" disabled title="Después de un Refresh, muestra solo los canales que se acaban de agregar desde YouTube. Se desactiva al recargar la página.">NEW</button>
+        <a href="{{ url_for('news_videos') }}" class="favorites-link-button" id="news-link-button" title="Videos de las últimas 48 horas de los canales con el tag news">
+            News
+            <span class="favorites-count is-loading" id="news-count" aria-live="polite">…</span>
+        </a>
         <button id="theme-toggle" type="button" aria-label="Cambiar tema claro/oscuro" title="Cambiar tema">
             <svg class="theme-icon-moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.598 1.591a.749.749 0 0 1 .785-.175 7.001 7.001 0 1 1-8.967 8.967.75.75 0 0 1 .961-.96 5.5 5.5 0 0 0 7.046-7.046.75.75 0 0 1 .175-.786Zm1.616 1.945a7 7 0 0 1-7.678 7.678 5.499 5.499 0 1 0 7.678-7.678Z"/></svg>
             <svg class="theme-icon-sun" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm0-1.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM8 0a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0V.75A.75.75 0 0 1 8 0Zm0 13a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 8 13ZM2.343 2.343a.75.75 0 0 1 1.061 0l1.06 1.061a.75.75 0 0 1-1.06 1.06l-1.06-1.06a.75.75 0 0 1 0-1.06Zm9.193 9.193a.75.75 0 0 1 1.06 0l1.061 1.06a.75.75 0 0 1-1.06 1.061l-1.061-1.06a.75.75 0 0 1 0-1.061ZM16 8a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 16 8ZM3 8a.75.75 0 0 1-.75.75H.75a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 3 8Zm10.657-5.657a.75.75 0 0 1 0 1.061l-1.061 1.06a.75.75 0 1 1-1.06-1.06l1.06-1.06a.75.75 0 0 1 1.061 0Zm-9.193 9.193a.75.75 0 0 1 0 1.06l-1.06 1.061a.75.75 0 1 1-1.061-1.06l1.06-1.061a.75.75 0 0 1 1.061 0Z"/></svg>
@@ -74,6 +81,19 @@
         </aside>
 
         <main class="channel-list" id="channel-list">
+            <section id="new-channels-panel" class="new-channels-panel" aria-live="polite" hidden>
+                <div class="new-channels-panel-header">
+                    <h2 class="new-channels-panel-title">Canales nuevos <span class="new-channels-count" id="new-channels-count">0</span></h2>
+                    <div class="new-channels-panel-actions">
+                        <button type="button" id="new-channels-filter-button" class="new-channels-panel-button">Ver solo nuevos</button>
+                        <button type="button" id="new-channels-close-button" class="new-channels-close-button" aria-label="Cerrar lista de canales nuevos" title="Cerrar">
+                            <svg viewBox="0 0 16 16" aria-hidden="true" width="14" height="14" fill="currentColor"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"/></svg>
+                        </button>
+                    </div>
+                </div>
+                <p class="new-channels-empty" id="new-channels-empty" hidden>No se agregaron canales nuevos en este refresh.</p>
+                <ul class="new-channels-items" id="new-channels-items"></ul>
+            </section>
             <h2>Channels (<span id="channel-count">{{ channels|length }}</span>)</h2>
             <div class="search-container">
                 <div class="input-with-clear">
@@ -146,5 +166,6 @@
     <script src="{{ url_for('static', filename='script.js') }}"></script>
     <script src="{{ url_for('static', filename='theme.js') }}"></script>
     <script src="{{ url_for('static', filename='view_mode.js') }}"></script>
+    <script src="{{ url_for('static', filename='news_count.js') }}"></script>
 </body>
 </html>

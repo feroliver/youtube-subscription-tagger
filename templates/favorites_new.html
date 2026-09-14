@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>YTT — Favoritos</title>
+    <title>YTT — {{ tab_title|default('Favoritos') }}</title>
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
     <script>
         (function () {
@@ -20,7 +20,7 @@
 </head>
 <body>
     <header>
-        <h1>Nuevos de favoritos (4★ y 5★)</h1>
+        <h1>{{ page_title|default('Nuevos de favoritos (4★ y 5★)') }}</h1>
         <a href="{{ url_for('index') }}" class="favorites-link-button">← Volver</a>
         <button id="theme-toggle" type="button" aria-label="Cambiar tema claro/oscuro" title="Cambiar tema">
             <svg class="theme-icon-moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.598 1.591a.749.749 0 0 1 .785-.175 7.001 7.001 0 1 1-8.967 8.967.75.75 0 0 1 .961-.96 5.5 5.5 0 0 0 7.046-7.046.75.75 0 0 1 .175-.786Zm1.616 1.945a7 7 0 0 1-7.678 7.678 5.499 5.499 0 1 0 7.678-7.678Z"/></svg>
@@ -42,11 +42,13 @@
             <button type="button" class="favorites-view-button active" data-view="channel">Canal</button>
             <button type="button" class="favorites-view-button" data-view="date_desc">Fecha descendente</button>
             <button type="button" class="favorites-view-button" data-view="date_asc">Fecha ascendente</button>
+            {% if show_day_filters|default(true) %}
             <button type="button" class="favorites-view-button" data-view="last_7_days">Últimos 7 días</button>
             <button type="button" class="favorites-view-button" data-view="last_30_days">Últimos 30 días</button>
+            {% endif %}
         </section>
 
-        <div id="favorites-results">
+        <div id="favorites-results" data-empty-message="{{ empty_message|default('No hay videos nuevos para mostrar en este momento.') }}">
             {% if videos_by_channel %}
                 {% for channel_title, videos in videos_by_channel.items() %}
                     <section class="favorites-channel-group">
@@ -68,7 +70,7 @@
                     </section>
                 {% endfor %}
             {% else %}
-                <p>No hay videos nuevos para mostrar en este momento.</p>
+                <p>{{ empty_message|default('No hay videos nuevos para mostrar en este momento.') }}</p>
             {% endif %}
         </div>
     </main>

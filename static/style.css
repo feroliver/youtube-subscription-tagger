@@ -112,8 +112,7 @@ header h1 {
     font-variant-numeric: tabular-nums;
 }
 
-#refresh-button,
-#new-channels-button {
+#refresh-button {
     padding: 5px 16px;
     font-size: 14px;
     font-weight: 500;
@@ -127,20 +126,8 @@ header h1 {
     white-space: nowrap;
 }
 
-#refresh-button:hover,
-#new-channels-button:hover {
+#refresh-button:hover {
     background-color: var(--color-btn-hover-bg);
-}
-
-#new-channels-button:disabled {
-    cursor: not-allowed;
-    opacity: 0.5;
-}
-
-#new-channels-button.active {
-    background-color: var(--color-success-emphasis);
-    border-color: var(--color-success-emphasis);
-    color: var(--color-fg-on-emphasis);
 }
 
 #refresh-status {
@@ -953,3 +940,200 @@ header h1 {
     header h1 { font-size: 16px; min-width: 0; }
     .favorites-page { padding: 0 16px 24px; }
 }
+
+/* === Botón YouTube (header) === */
+.youtube-link-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    text-decoration: none;
+    background-color: var(--color-btn-bg);
+    color: var(--color-fg-default);
+    padding: 5px 16px;
+    border-radius: var(--radius);
+    border: 1px solid var(--color-btn-border);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 20px;
+    white-space: nowrap;
+    transition: background-color 0.15s ease;
+}
+
+.youtube-link-button:hover { background-color: var(--color-btn-hover-bg); }
+.youtube-link-button:focus-visible { outline: none; box-shadow: var(--color-shadow-focus); }
+.youtube-link-button svg { flex-shrink: 0; }
+.youtube-link-button .yt-logo-bg { fill: #ff0000; }
+.youtube-link-button .yt-logo-play { fill: #ffffff; }
+
+/* === Panel "Canales nuevos" === */
+.new-channels-panel {
+    margin-bottom: 16px;
+    background-color: var(--color-canvas-default);
+    border: 1px solid var(--color-success-emphasis);
+    border-radius: var(--radius);
+    overflow: hidden;
+}
+
+.new-channels-panel[hidden] { display: none; }
+
+.new-channels-panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 12px 8px 16px;
+    background-color: var(--color-canvas-subtle);
+    border-bottom: 1px solid var(--color-border-default);
+}
+
+.channel-list .new-channels-panel h2.new-channels-panel-title {
+    margin: 0;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    font-size: 14px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.new-channels-count {
+    background-color: var(--color-success-emphasis);
+    color: var(--color-fg-on-emphasis);
+    border-radius: 2em;
+    min-width: 20px;
+    text-align: center;
+    padding: 0 6px;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 18px;
+}
+
+.new-channels-panel-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.new-channels-panel-button {
+    padding: 3px 12px;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 20px;
+    border: 1px solid var(--color-btn-border);
+    border-radius: var(--radius);
+    background-color: var(--color-btn-bg);
+    color: var(--color-fg-default);
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+}
+
+.new-channels-panel-button:hover { background-color: var(--color-btn-hover-bg); }
+
+.new-channels-panel-button.active {
+    background-color: var(--color-success-emphasis);
+    border-color: var(--color-success-emphasis);
+    color: var(--color-fg-on-emphasis);
+}
+
+.new-channels-panel-button[hidden] { display: none; }
+
+.new-channels-close-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--color-fg-muted);
+    cursor: pointer;
+}
+
+.new-channels-close-button:hover {
+    background-color: var(--color-neutral-muted);
+    color: var(--color-fg-default);
+}
+
+.new-channels-empty {
+    margin: 0;
+    padding: 12px 16px;
+    font-size: 13px;
+    color: var(--color-fg-muted);
+}
+
+.new-channels-items {
+    list-style: none;
+    margin: 0;
+    padding: 12px 16px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    max-height: 220px;
+    overflow-y: auto;
+}
+
+.new-channels-items[hidden] { display: none; }
+
+.new-channel-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 280px;
+    padding: 4px 10px 4px 4px;
+    border: 1px solid var(--color-border-default);
+    border-radius: 2em;
+    background-color: var(--color-canvas-subtle);
+    color: var(--color-fg-default);
+    font-size: 13px;
+    line-height: 20px;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.new-channel-chip:hover {
+    border-color: var(--color-accent-emphasis);
+    background-color: var(--color-accent-subtle);
+}
+
+.new-channel-chip:focus-visible { outline: none; box-shadow: var(--color-shadow-focus); }
+
+.new-channel-chip-thumb {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    object-fit: cover;
+    flex-shrink: 0;
+}
+
+.new-channel-chip-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.new-channel-chip-done {
+    display: none;
+    color: var(--color-success-fg);
+    font-weight: 700;
+}
+
+.new-channel-chip.done { opacity: 0.7; }
+.new-channel-chip.done .new-channel-chip-done { display: inline; }
+
+/* Resaltado temporal del card al saltar desde el panel */
+@keyframes channel-card-flash {
+    0%, 60% { border-color: var(--color-success-emphasis); box-shadow: 0 0 0 3px rgba(35, 134, 54, 0.35); }
+    100% { box-shadow: 0 0 0 0 transparent; }
+}
+
+.channel-card.flash-highlight { animation: channel-card-flash 2s ease-out; }
+
+/* === Burbuja del botón News === */
+.favorites-count.is-loading { opacity: 0.6; }
+.favorites-count.is-error { background-color: var(--color-attention-fg); }

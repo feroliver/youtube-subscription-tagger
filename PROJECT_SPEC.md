@@ -275,7 +275,7 @@ Objetivo: conservar el último snapshot utilizable de videos nuevos de favoritos
   - identidad del canal autenticado,
   - acción de refresh,
   - acceso a vista de nuevos favoritos con contador,
-  - botón de filtro para canales nuevos,
+  - acceso a YouTube y a la vista News (canales con tag `news`, últimas 48 h) con contador,
   - estado de operaciones.
 
 - Sidebar sticky:

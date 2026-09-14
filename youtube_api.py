@@ -383,3 +383,8 @@ def get_new_videos_for_channel(youtube_service, channel_id, channel_title, publi
 
 def utc_now_iso():
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
+
+
+def utc_iso_hours_ago(hours):
+    moment = datetime.now(timezone.utc) - timedelta(hours=hours)
+    return moment.replace(microsecond=0).isoformat().replace('+00:00', 'Z')

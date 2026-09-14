@@ -6,9 +6,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const channelCountSpan = document.getElementById('channel-count');
     const refreshButton = document.getElementById('refresh-button');
     const refreshStatus = document.getElementById('refresh-status');
-    const newChannelsButton = document.getElementById('new-channels-button');
     const interactiveTagList = document.getElementById('all-unique-tags-list'); // Referencia a la lista de tags interactiva
     const searchInput = document.getElementById('channel-search');
+    const newChannelsPanel = document.getElementById('new-channels-panel');
+    const newChannelsItems = document.getElementById('new-channels-items');
+    const newChannelsCount = document.getElementById('new-channels-count');
+    const newChannelsEmpty = document.getElementById('new-channels-empty');
+    const newChannelsFilterButton = document.getElementById('new-channels-filter-button');
+    const newChannelsCloseButton = document.getElementById('new-channels-close-button');
 
     // Obtener la lista de tags únicos: del DOM si está, o de window.uniqueTags si la sección
     // de edición de tags vive en otra página.
@@ -258,19 +263,88 @@ document.addEventListener('DOMContentLoaded', () => {
          });
     }
 
-    function updateNewButtonState() {
-        if (!newChannelsButton) return;
+    // --- Panel "Canales nuevos" (se llena después de un Refresh) ---
 
-        const hasNewChannels = newChannelIds.size > 0;
-        newChannelsButton.disabled = !hasNewChannels;
+    function renderNewChannelsPanel(channels) {
+        if (!newChannelsPanel || !newChannelsItems) return;
 
-        if (!hasNewChannels) {
-            isNewFilterActive = false;
-            newChannelsButton.classList.remove('active');
-            return;
+        const newChannels = (channels || [])
+            .filter(channel => newChannelIds.has(channel.channel_id))
+            .sort((a, b) => (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base' }));
+
+        newChannelsItems.innerHTML = '';
+        newChannels.forEach(channel => {
+            const item = document.createElement('li');
+            const link = document.createElement('button');
+            link.type = 'button';
+            link.className = 'new-channel-chip';
+            link.dataset.channelId = channel.channel_id;
+            link.title = `Ir a ${channel.title}`;
+
+            const thumbnailUrl = channel.thumbnail_url || '/static/placeholder.png';
+            link.innerHTML = `
+                <img src="${escapeHtml(thumbnailUrl)}" alt="" class="new-channel-chip-thumb">
+                <span class="new-channel-chip-title">${escapeHtml(channel.title)}</span>
+                <span class="new-channel-chip-done" title="Ya tiene tags o estrellas" aria-label="Ya tiene tags o estrellas">&#10003;</span>
+            `;
+            item.appendChild(link);
+            newChannelsItems.appendChild(item);
+        });
+
+        if (newChannelsCount) newChannelsCount.textContent = newChannels.length;
+        if (newChannelsEmpty) newChannelsEmpty.hidden = newChannels.length > 0;
+        newChannelsItems.hidden = newChannels.length === 0;
+        if (newChannelsFilterButton) newChannelsFilterButton.hidden = newChannels.length === 0;
+        newChannelsPanel.hidden = false;
+        updateNewChannelsProgress();
+        syncNewChannelsFilterButton();
+    }
+
+    // Marca con ✓ los canales nuevos que ya tienen tags o rating
+    function updateNewChannelsProgress() {
+        if (!newChannelsItems || newChannelsPanel?.hidden) return;
+        newChannelsItems.querySelectorAll('.new-channel-chip').forEach(chip => {
+            const card = channelListContainer?.querySelector(`.channel-card[data-channel-id="${CSS.escape(chip.dataset.channelId)}"]`);
+            let hasTags = false;
+            try {
+                const tags = JSON.parse(card?.dataset.tags || '[]');
+                hasTags = Array.isArray(tags) && tags.length > 0;
+            } catch (e) { /* ignore */ }
+            const hasRating = parseInt(card?.dataset.rating || '0', 10) > 0;
+            chip.classList.toggle('done', hasTags || hasRating);
+        });
+    }
+
+    function syncNewChannelsFilterButton() {
+        if (!newChannelsFilterButton) return;
+        newChannelsFilterButton.classList.toggle('active', isNewFilterActive);
+        newChannelsFilterButton.textContent = isNewFilterActive ? 'Ver todos' : 'Ver solo nuevos';
+    }
+
+    // Quita filtros de tag, rating y búsqueda para que un card oculto vuelva a verse
+    function resetAllFilters() {
+        tagFilterList.querySelectorAll('.tag-filter').forEach(button => button.classList.remove('selected', 'multi-selected'));
+        tagFilterList.querySelector('.tag-filter[data-tag="all"]')?.classList.add('selected');
+        ratingFilterList?.querySelectorAll('.rating-filter').forEach(button => button.classList.remove('selected'));
+        ratingFilterList?.querySelector('.rating-filter[data-rating="any"]')?.classList.add('selected');
+        if (searchInput && searchInput.value) {
+            searchInput.value = '';
+            searchInput.dispatchEvent(new Event('input', { bubbles: true }));
         }
+    }
 
-        newChannelsButton.classList.toggle('active', isNewFilterActive);
+    function revealChannelCard(channelId) {
+        const card = channelListContainer?.querySelector(`.channel-card[data-channel-id="${CSS.escape(channelId)}"]`);
+        if (!card) return;
+        if (card.classList.contains('hidden')) {
+            resetAllFilters();
+            filterChannelsByTag();
+        }
+        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        card.classList.remove('flash-highlight');
+        void card.offsetWidth; // reinicia la animación si se clickea dos veces
+        card.classList.add('flash-highlight');
+        setTimeout(() => card.classList.remove('flash-highlight'), 2000);
     }
 
     function channelMatchesSearch(card, searchText) {
@@ -341,6 +415,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (channelCountSpan) {
              channelCountSpan.textContent = visibleCount;
         }
+        updateNewChannelsProgress();
     }
 
     // Redibuja la lista COMPLETA de canales (usado después de refresh)
@@ -621,13 +696,12 @@ document.addEventListener('DOMContentLoaded', () => {
                     window.tagColors = result.tag_colors;
                     newChannelIds = new Set(result.new_channel_ids || []);
                     isNewFilterActive = false;
-                    updateNewButtonState();
                     updateChannelList(result.channels);
                     updateTagFilters(result.unique_tags);
-                    // Reset filter visually and logically
-                    tagFilterList.querySelectorAll('.tag-filter').forEach(button => button.classList.remove('selected', 'multi-selected'));
-                    tagFilterList.querySelector('.tag-filter[data-tag="all"]')?.classList.add('selected');
+                    // Reset filters (tag, rating, búsqueda) para que los canales nuevos queden visibles
+                    resetAllFilters();
                     filterChannelsByTag();
+                    renderNewChannelsPanel(result.channels);
                 } else {
                     const error = new Error(result.message || 'Failed to refresh from YouTube.');
                     error.reason = result.error_reason;
@@ -648,12 +722,31 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    if (newChannelsButton) {
-        newChannelsButton.addEventListener('click', () => {
-            if (newChannelsButton.disabled) return;
+    if (newChannelsItems) {
+        newChannelsItems.addEventListener('click', (event) => {
+            const chip = event.target.closest('.new-channel-chip');
+            if (chip) revealChannelCard(chip.dataset.channelId);
+        });
+    }
+
+    if (newChannelsFilterButton) {
+        newChannelsFilterButton.addEventListener('click', () => {
+            if (newChannelIds.size === 0) return;
             isNewFilterActive = !isNewFilterActive;
-            updateNewButtonState();
+            if (isNewFilterActive) resetAllFilters();
+            syncNewChannelsFilterButton();
             filterChannelsByTag();
+        });
+    }
+
+    if (newChannelsCloseButton) {
+        newChannelsCloseButton.addEventListener('click', () => {
+            newChannelsPanel.hidden = true;
+            if (isNewFilterActive) {
+                isNewFilterActive = false;
+                syncNewChannelsFilterButton();
+                filterChannelsByTag();
+            }
         });
     }
 
@@ -726,7 +819,6 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // Initial filter application (show all)
-    updateNewButtonState();
     filterChannelsByTag();
 
     if (searchInput) {
