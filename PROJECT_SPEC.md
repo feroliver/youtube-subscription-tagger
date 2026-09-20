@@ -226,7 +226,18 @@ Objetivo: conservar el último snapshot utilizable de videos nuevos de favoritos
 ### 8.6 `GET /taguear`
 - **Objetivo:** modo de tagueo rápido, recorre de a uno los canales sin ningún tag, con los tags más usados a un click y rating por estrellas.
 
-### 8.7 `GET /nuevos-favoritos`
+### 8.7 `GET /depuracion`
+- **Objetivo:** listar los canales sin videos nuevos hace más de N meses (6 por defecto, también 3, 12 y 24), con fecha del último video, rating y tags.
+
+### 8.8 `POST /api/depuracion/relevar`
+- **Entrada JSON:** `{ "only_missing": true|false }`
+- **Objetivo:** consultar YouTube una vez por canal y guardar la fecha del último video. Corre en segundo plano; una sola corrida a la vez.
+- **Salida:** estado del relevamiento.
+
+### 8.9 `GET /api/depuracion/estado`
+- **Objetivo:** progreso del relevamiento (corriendo, hechos, total, error).
+
+### 8.10 `GET /nuevos-favoritos`
 - **Objetivo:** vista de videos nuevos para favoritos con modos de visualización.
 
 ---

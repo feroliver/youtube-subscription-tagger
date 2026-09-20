@@ -55,7 +55,16 @@
 
     <div class="container">
         <aside class="filters">
-            <h2>Filter by Tag</h2>
+            <div class="filters-section-header">
+                <h2>Filter by Tag</h2>
+                <div class="filters-header-actions">
+                    <div class="tag-match-toggle" id="tag-match-toggle" role="group" aria-label="Combinar tags" hidden>
+                        <button type="button" class="tag-match-option active" data-mode="and" title="Mostrar canales que tengan TODOS los tags elegidos">Y</button>
+                        <button type="button" class="tag-match-option" data-mode="or" title="Mostrar canales que tengan ALGUNO de los tags elegidos">O</button>
+                    </div>
+                    <button type="button" id="clear-tag-filters" class="filters-clear-button" hidden>Limpiar (<span id="tag-filter-count">0</span>)</button>
+                </div>
+            </div>
             <div id="tag-filter-list">
                 <button class="tag-filter selected" data-tag="all" title="Mostrar todos" style="background-color: #e0e0e0; border-color: #e0e0e0;">Show All</button>
                 <button class="tag-filter" data-tag="no-tag" title="Canales sin tags" style="background-color: #ff6b6b; border-color: #ff6b6b;">No Tags</button>
@@ -66,6 +75,7 @@
                     </button>
                 {% endfor %}
             </div>
+            <p class="filters-hint">Click para incluir, otro click para excluir, uno más para quitar.</p>
 
             <h2>Filter by Rating</h2>
             <div id="rating-filter-list">
@@ -86,6 +96,10 @@
                 <svg viewBox="0 0 16 16" aria-hidden="true" width="14" height="14" fill="currentColor"><path d="M1 7.775V2.75C1 1.784 1.784 1 2.75 1h5.025c.464 0 .91.184 1.238.513l6.25 6.25a1.75 1.75 0 0 1 0 2.474l-5.026 5.026a1.75 1.75 0 0 1-2.474 0l-6.25-6.25A1.752 1.752 0 0 1 1 7.775Zm1.5 0c0 .066.026.13.073.177l6.25 6.25a.25.25 0 0 0 .354 0l5.025-5.025a.25.25 0 0 0 0-.354l-6.25-6.25a.25.25 0 0 0-.177-.073H2.75a.25.25 0 0 0-.25.25ZM6 5a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z"/></svg>
                 Taguear pendientes
                 <span class="tag-pending-count">{{ untagged_count }}</span>
+            </a>
+            <a href="{{ url_for('cleanup_page') }}" class="edit-tags-link tag-pending-link" title="Buscar canales que no publican hace meses para desuscribirte">
+                <svg viewBox="0 0 16 16" aria-hidden="true" width="14" height="14" fill="currentColor"><path d="M11 1.75V3h2.25a.75.75 0 0 1 0 1.5H2.75a.75.75 0 0 1 0-1.5H5V1.75C5 .784 5.784 0 6.75 0h2.5C10.216 0 11 .784 11 1.75ZM4.496 6.675l.66 6.6a.25.25 0 0 0 .249.225h5.19a.25.25 0 0 0 .249-.225l.66-6.6a.75.75 0 0 1 1.492.149l-.66 6.6A1.748 1.748 0 0 1 10.595 15h-5.19a1.75 1.75 0 0 1-1.741-1.575l-.66-6.6a.75.75 0 1 1 1.492-.15ZM6.5 1.75V3h3V1.75a.25.25 0 0 0-.25-.25h-2.5a.25.25 0 0 0-.25.25Z"/></svg>
+                Depuración
             </a>
         </aside>
 

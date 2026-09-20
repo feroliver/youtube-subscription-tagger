@@ -67,6 +67,17 @@ def init_db():
                 logging.info("Adding 'rating' column to existing 'channels' table.")
                 cursor.execute("ALTER TABLE channels ADD COLUMN rating INTEGER DEFAULT NULL")
 
+            # Migración: fecha del último video y de la última consulta (depuración)
+            for column, ddl in (
+                ('last_video_at', "ALTER TABLE channels ADD COLUMN last_video_at TEXT"),
+                ('last_checked_at', "ALTER TABLE channels ADD COLUMN last_checked_at TEXT"),
+            ):
+                try:
+                    cursor.execute(f"SELECT {column} FROM channels LIMIT 1")
+                except sqlite3.OperationalError:
+                    logging.info(f"Adding '{column}' column to existing 'channels' table.")
+                    cursor.execute(ddl)
+
             # Migration for old favorite_video_cache without duration_text
             try:
                 cursor.execute("SELECT duration_text FROM favorite_video_cache LIMIT 1")
@@ -243,6 +254,68 @@ def get_tag_usage_counts():
 def get_untagged_channels():
     """Retrieves channels without any tag, ordered by title."""
     return [channel for channel in get_all_channels() if not channel.get('tags')]
+
+
+def get_channels_activity():
+    """Canales con su actividad conocida: último video y última consulta."""
+    conn = get_db_connection()
+    channels = []
+    if conn:
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT channel_id, title, thumbnail_url, tags, rating, last_video_at, last_checked_at
+                FROM channels
+                ORDER BY last_video_at IS NULL, last_video_at ASC, title COLLATE NOCASE ASC
+                """
+            )
+            for row in cursor.fetchall():
+                channel = dict(row)
+                try:
+                    channel['tags'] = json.loads(channel.get('tags', '[]') or '[]')
+                except json.JSONDecodeError:
+                    channel['tags'] = []
+                channels.append(channel)
+        except sqlite3.Error as e:
+            logging.error(f"Error fetching channel activity: {e}")
+        finally:
+            conn.close()
+    return channels
+
+
+def update_channels_activity(rows):
+    """Guarda [(channel_id, last_video_at, last_checked_at), ...] en un solo commit."""
+    if not rows:
+        return 0
+    conn = get_db_connection()
+    updated = 0
+    if conn:
+        try:
+            cursor = conn.cursor()
+            cursor.executemany(
+                """
+                UPDATE channels
+                SET last_video_at = ?, last_checked_at = ?
+                WHERE channel_id = ?
+                """,
+                [(last_video_at, checked_at, channel_id) for channel_id, last_video_at, checked_at in rows]
+            )
+            conn.commit()
+            updated = cursor.rowcount if cursor.rowcount and cursor.rowcount > 0 else len(rows)
+        except sqlite3.Error as e:
+            logging.error(f"Error updating channel activity: {e}")
+        finally:
+            conn.close()
+    return updated
+
+
+def get_last_activity_survey():
+    return get_app_state('activity_last_survey_at')
+
+
+def set_last_activity_survey(timestamp_iso):
+    return set_app_state('activity_last_survey_at', timestamp_iso)
 
 
 def get_channels_by_tag(tag):

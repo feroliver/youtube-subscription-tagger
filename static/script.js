@@ -8,6 +8,15 @@ document.addEventListener('DOMContentLoaded', () => {
     const refreshStatus = document.getElementById('refresh-status');
     const interactiveTagList = document.getElementById('all-unique-tags-list'); // Referencia a la lista de tags interactiva
     const searchInput = document.getElementById('channel-search');
+    const clearTagFiltersButton = document.getElementById('clear-tag-filters');
+    const tagFilterCount = document.getElementById('tag-filter-count');
+    const tagMatchToggle = document.getElementById('tag-match-toggle');
+
+    // 'and' exige todos los tags elegidos; 'or' alcanza con uno
+    let tagMatchMode = 'and';
+    try {
+        tagMatchMode = localStorage.getItem('tag-match-mode') === 'or' ? 'or' : 'and';
+    } catch (e) { /* localStorage puede no estar disponible */ }
     const newChannelsPanel = document.getElementById('new-channels-panel');
     const newChannelsItems = document.getElementById('new-channels-items');
     const newChannelsCount = document.getElementById('new-channels-count');
@@ -180,6 +189,8 @@ document.addEventListener('DOMContentLoaded', () => {
         // --- Update Filter Buttons ---
         const currentActiveButtons = Array.from(tagFilterList.querySelectorAll('.tag-filter.selected'))
             .map(button => button.dataset.tag);
+        const currentExcludedButtons = Array.from(tagFilterList.querySelectorAll('.tag-filter.excluded'))
+            .map(button => button.dataset.tag);
 
         tagFilterList.innerHTML = ''; // Clear existing filter buttons
 
@@ -204,6 +215,8 @@ document.addEventListener('DOMContentLoaded', () => {
         noTagButton.style.borderColor = '#ff6b6b';
         if (currentActiveButtons.includes('no-tag')) {
             noTagButton.classList.add('selected');
+        } else if (currentExcludedButtons.includes('no-tag')) {
+            noTagButton.classList.add('excluded');
         }
         tagFilterList.appendChild(noTagButton);
 
@@ -219,16 +232,13 @@ document.addEventListener('DOMContentLoaded', () => {
             button.style.borderColor = color;
             if (currentActiveButtons.includes(tag)) {
                 button.classList.add('selected');
+            } else if (currentExcludedButtons.includes(tag)) {
+                button.classList.add('excluded');
             }
             tagFilterList.appendChild(button);
         });
 
-        // Restore multi-selected state if needed
-        if (currentActiveButtons.length > 1) {
-            tagFilterList.querySelectorAll('.tag-filter.selected').forEach(button => {
-                button.classList.add('multi-selected');
-            });
-        }
+        updateTagFilterChrome();
 
          // --- Update "All Unique Tags" Interactive Display List ---
          // El editor de tags vive en /tags; en esta página puede no estar presente.
@@ -325,7 +335,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Quita filtros de tag, rating y búsqueda para que un card oculto vuelva a verse
     function resetAllFilters() {
-        tagFilterList.querySelectorAll('.tag-filter').forEach(button => button.classList.remove('selected', 'multi-selected'));
+        tagFilterList.querySelectorAll('.tag-filter').forEach(button => button.classList.remove('selected', 'excluded'));
         tagFilterList.querySelector('.tag-filter[data-tag="all"]')?.classList.add('selected');
         ratingFilterList?.querySelectorAll('.rating-filter').forEach(button => button.classList.remove('selected'));
         ratingFilterList?.querySelector('.rating-filter[data-rating="any"]')?.classList.add('selected');
@@ -387,6 +397,36 @@ document.addEventListener('DOMContentLoaded', () => {
         return getCardEntry(card).searchText.includes(searchText);
     }
 
+    function getIncludedTags() {
+        return Array.from(tagFilterList?.querySelectorAll('.tag-filter.selected:not([data-tag="all"])') || [])
+            .map(button => button.dataset.tag);
+    }
+
+    function getExcludedTags() {
+        return Array.from(tagFilterList?.querySelectorAll('.tag-filter.excluded') || [])
+            .map(button => button.dataset.tag);
+    }
+
+    // Apaga los tags no elegidos, muestra "Limpiar" y el interruptor Y/O
+    function updateTagFilterChrome() {
+        if (!tagFilterList) return;
+        const included = getIncludedTags();
+        const excluded = getExcludedTags();
+        const active = included.length + excluded.length;
+
+        tagFilterList.classList.toggle('filtering', active > 0);
+        if (clearTagFiltersButton) clearTagFiltersButton.hidden = active === 0;
+        if (tagFilterCount) tagFilterCount.textContent = String(active);
+
+        if (tagMatchToggle) {
+            // Solo importa elegir entre "y" y "o" cuando hay dos o más tags incluidos
+            tagMatchToggle.hidden = included.length < 2;
+            tagMatchToggle.querySelectorAll('.tag-match-option').forEach(button => {
+                button.classList.toggle('active', button.dataset.mode === tagMatchMode);
+            });
+        }
+    }
+
     function channelMatchesRating(card, selectedRatings) {
         // Sin filtro activo: pasa todo
         if (!selectedRatings || selectedRatings.length === 0 || selectedRatings.includes('any')) {
@@ -403,24 +443,23 @@ document.addEventListener('DOMContentLoaded', () => {
         let visibleCount = 0;
         const searchText = searchInput?.value?.toLowerCase().trim() || '';
 
-        // Obtener todos los tags seleccionados
-        const selectedTags = Array.from(tagFilterList.querySelectorAll('.tag-filter.selected'))
-            .map(button => button.dataset.tag);
+        const includedTags = getIncludedTags();
+        const excludedTags = getExcludedTags();
 
         // Obtener todos los ratings seleccionados
         const selectedRatings = Array.from(ratingFilterList?.querySelectorAll('.rating-filter.selected') || [])
             .map(button => button.dataset.rating);
 
-        const showAllTags = selectedTags.length === 0 || (selectedTags.length === 1 && selectedTags[0] === 'all');
-
         cards.forEach(card => {
+            const tagsOnCard = getCardEntry(card).tags;
+            const hasTag = (tag) => (tag === 'no-tag' ? tagsOnCard.length === 0 : tagsOnCard.includes(tag));
+
             let passesTags = true;
-            if (!showAllTags) {
-                const tagsOnCard = getCardEntry(card).tags;
-                passesTags = selectedTags.every(tag => {
-                    if (tag === 'no-tag') return tagsOnCard.length === 0;
-                    return tagsOnCard.includes(tag);
-                });
+            if (includedTags.length) {
+                passesTags = tagMatchMode === 'or' ? includedTags.some(hasTag) : includedTags.every(hasTag);
+            }
+            if (passesTags && excludedTags.length) {
+                passesTags = !excludedTags.some(hasTag);
             }
 
             const isNewChannel = card.dataset.isNew === 'true';
@@ -654,32 +693,15 @@ document.addEventListener('DOMContentLoaded', () => {
                     // Si se hace clic en "all", deseleccionar todo lo demás
                     if (clickedTag === 'all') {
                         tagFilterList.querySelectorAll('.tag-filter').forEach(button => {
-                            button.classList.remove('selected', 'multi-selected');
+                            button.classList.remove('selected', 'excluded');
                         });
                         event.target.classList.add('selected');
                     } else {
-                        // Si se hace clic en otro tag, deseleccionar "all"
-                        const allButton = tagFilterList.querySelector('.tag-filter[data-tag="all"]');
-                        if (allButton) {
-                            allButton.classList.remove('selected');
-                        }
-                        
-                        // Alternar la selección del tag clickeado
-                        event.target.classList.toggle('selected');
-                        
-                        // Actualizar el estado de multi-selected
-                        const selectedCount = tagFilterList.querySelectorAll('.tag-filter.selected').length;
-                        if (selectedCount > 1) {
-                            tagFilterList.querySelectorAll('.tag-filter.selected').forEach(button => {
-                                button.classList.add('multi-selected');
-                            });
-                        } else {
-                            tagFilterList.querySelectorAll('.tag-filter').forEach(button => {
-                                button.classList.remove('multi-selected');
-                            });
-                        }
+                        // Cada click avanza un estado: incluir → excluir → sin filtro
+                        cycleTagState(event.target);
                     }
-                    
+
+                    updateTagFilterChrome();
                     filterChannelsByTag();
             }
         });
@@ -847,8 +869,61 @@ document.addEventListener('DOMContentLoaded', () => {
      }
     }
 
+    // Estados de un chip de tag: incluir (✓) → excluir (✕) → sin filtro
+    function cycleTagState(button, backwards) {
+        tagFilterList.querySelector('.tag-filter[data-tag="all"]')?.classList.remove('selected');
+
+        if (button.classList.contains('selected')) {
+            button.classList.remove('selected');
+            if (!backwards) button.classList.add('excluded');
+        } else if (button.classList.contains('excluded')) {
+            button.classList.remove('excluded');
+            if (backwards) button.classList.add('selected');
+        } else {
+            button.classList.add(backwards ? 'excluded' : 'selected');
+        }
+
+        if (!tagFilterList.querySelector('.tag-filter.selected, .tag-filter.excluded')) {
+            tagFilterList.querySelector('.tag-filter[data-tag="all"]')?.classList.add('selected');
+        }
+
+        updateTagFilterChrome();
+        filterChannelsByTag();
+    }
+
+    // Click derecho: ir directo a excluir, sin pasar por incluir
+    if (tagFilterList) {
+        tagFilterList.addEventListener('contextmenu', (event) => {
+            const button = event.target.closest('.tag-filter');
+            if (!button || button.dataset.tag === 'all') return;
+            event.preventDefault();
+            cycleTagState(button, true);
+        });
+    }
+
+    if (tagMatchToggle) {
+        tagMatchToggle.addEventListener('click', (event) => {
+            const button = event.target.closest('.tag-match-option');
+            if (!button) return;
+            tagMatchMode = button.dataset.mode === 'or' ? 'or' : 'and';
+            try { localStorage.setItem('tag-match-mode', tagMatchMode); } catch (e) { /* ignorar */ }
+            updateTagFilterChrome();
+            filterChannelsByTag();
+        });
+    }
+
+    if (clearTagFiltersButton) {
+        clearTagFiltersButton.addEventListener('click', () => {
+            tagFilterList.querySelectorAll('.tag-filter').forEach(button => button.classList.remove('selected', 'excluded'));
+            tagFilterList.querySelector('.tag-filter[data-tag="all"]')?.classList.add('selected');
+            updateTagFilterChrome();
+            filterChannelsByTag();
+        });
+    }
+
     // Initial filter application (show all)
     indexAllCards();
+    updateTagFilterChrome();
     filterChannelsByTag();
 
     if (searchInput) {

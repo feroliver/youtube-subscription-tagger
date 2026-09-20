@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>YTT — Depuración</title>
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
+    <script>
+        (function () {
+            try {
+                var stored = localStorage.getItem('theme');
+                var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+                document.documentElement.setAttribute('data-theme', stored || (prefersDark ? 'dark' : 'light'));
+            } catch (e) {
+                document.documentElement.setAttribute('data-theme', 'light');
+            }
+        })();
+    </script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <header>
+        <div class="header-title">
+            <h1>Depuración de canales</h1>
+            <span class="version-badge">Canales sin videos nuevos hace más de {{ months }} meses</span>
+        </div>
+        <a href="{{ url_for('index') }}" class="favorites-link-button">← Volver</a>
+        <button id="theme-toggle" type="button" aria-label="Cambiar tema claro/oscuro" title="Cambiar tema">
+            <svg class="theme-icon-moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.598 1.591a.749.749 0 0 1 .785-.175 7.001 7.001 0 1 1-8.967 8.967.75.75 0 0 1 .961-.96 5.5 5.5 0 0 0 7.046-7.046.75.75 0 0 1 .175-.786Zm1.616 1.945a7 7 0 0 1-7.678 7.678 5.499 5.499 0 1 0 7.678-7.678Z"/></svg>
+            <svg class="theme-icon-sun" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm0-1.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM8 0a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0V.75A.75.75 0 0 1 8 0Zm0 13a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 8 13ZM2.343 2.343a.75.75 0 0 1 1.061 0l1.06 1.061a.75.75 0 0 1-1.06 1.06l-1.06-1.06a.75.75 0 0 1 0-1.06Zm9.193 9.193a.75.75 0 0 1 1.06 0l1.061 1.06a.75.75 0 0 1-1.06 1.061l-1.061-1.06a.75.75 0 0 1 0-1.061ZM16 8a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 16 8ZM3 8a.75.75 0 0 1-.75.75H.75a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 3 8Zm10.657-5.657a.75.75 0 0 1 0 1.061l-1.061 1.06a.75.75 0 1 1-1.06-1.06l1.06-1.06a.75.75 0 0 1 1.061 0Zm-9.193 9.193a.75.75 0 0 1 0 1.06l-1.06 1.061a.75.75 0 1 1-1.061-1.06l1.06-1.061a.75.75 0 0 1 1.061 0Z"/></svg>
+        </button>
+        <p id="refresh-status"></p>
+    </header>
+
+    <main class="cleanup-page">
+        <section class="cleanup-controls">
+            <div class="cleanup-actions">
+                <button type="button" id="survey-button" class="tagger-primary-button">Relevar ahora</button>
+                <button type="button" id="survey-missing-button" class="tagger-secondary-button">Solo los que faltan ({{ not_checked_count }})</button>
+            </div>
+            <div class="cleanup-range" role="group" aria-label="Meses sin publicar">
+                {% for option in month_options %}
+                    <a href="{{ url_for('cleanup_page', meses=option) }}" class="cleanup-range-option {% if option == months %}active{% endif %}">{{ option }} meses</a>
+                {% endfor %}
+            </div>
+        </section>
+
+        <section class="cleanup-summary">
+            <p>
+                {{ total_channels }} canales en total ·
+                <strong>{{ not_checked_count }}</strong> sin relevar ·
+                último relevamiento:
+                {% if last_survey %}<span class="cleanup-date" data-iso="{{ last_survey }}">{{ last_survey }}</span>{% else %}nunca{% endif %}
+            </p>
+            <p class="cleanup-note">Relevar consulta YouTube una vez por canal. Cuesta cerca de 1 unidad de cuota por canal, sobre un límite diario de 10.000.</p>
+            <div class="cleanup-progress" id="survey-progress" hidden>
+                <div class="tagger-progress-bar"><div class="tagger-progress-fill" id="survey-progress-fill"></div></div>
+                <p class="cleanup-progress-text" id="survey-progress-text">Relevando…</p>
+            </div>
+            <p class="error" id="survey-error" hidden></p>
+        </section>
+
+        {% macro channel_rows(items) %}
+            <table class="cleanup-table">
+                <thead>
+                    <tr>
+                        <th>Canal</th>
+                        <th>Último video</th>
+                        <th>Rating</th>
+                        <th>Tags</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for channel in items %}
+                        <tr>
+                            <td class="cleanup-channel">
+                                <img src="{{ channel.thumbnail_url or url_for('static', filename='favicon.svg') }}" alt="" loading="lazy" class="cleanup-thumb">
+                                <a href="https://www.youtube.com/channel/{{ channel.channel_id }}" target="_blank" rel="noopener noreferrer">{{ channel.title }}</a>
+                            </td>
+                            <td class="cleanup-date-cell">
+                                {% if channel.last_video_at %}
+                                    <span class="cleanup-date" data-iso="{{ channel.last_video_at }}">{{ channel.last_video_at[:10] }}</span>
+                                {% else %}
+                                    <span class="cleanup-muted">sin videos</span>
+                                {% endif %}
+                            </td>
+                            <td>{% if channel.rating %}{{ '★' * channel.rating }}{% else %}<span class="cleanup-muted">—</span>{% endif %}</td>
+                            <td>
+                                {% for tag in channel.tags %}<span class="tag-display" style="background-color: {{ tag_colors.get(tag, DEFAULT_TAG_COLOR) }};">{{ tag }}</span>{% else %}<span class="cleanup-muted">sin tags</span>{% endfor %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        {% endmacro %}
+
+        <section class="cleanup-results">
+            <h2>Sin publicar hace más de {{ months }} meses <span>({{ inactive|length }})</span></h2>
+            {% if inactive %}
+                {{ channel_rows(inactive) }}
+            {% else %}
+                <p class="cleanup-empty">
+                    {% if not_checked_count == total_channels %}
+                        Todavía no relevaste ningún canal. Apretá "Relevar ahora" para empezar.
+                    {% else %}
+                        Ningún canal relevado supera los {{ months }} meses sin publicar.
+                    {% endif %}
+                </p>
+            {% endif %}
+        </section>
+
+        {% if never_published %}
+            <section class="cleanup-results">
+                <h2>Sin videos públicos <span>({{ never_published|length }})</span></h2>
+                {{ channel_rows(never_published) }}
+            </section>
+        {% endif %}
+    </main>
+
+    <script src="{{ url_for('static', filename='depuracion.js') }}"></script>
+    <script src="{{ url_for('static', filename='theme.js') }}"></script>
+</body>
+</html>

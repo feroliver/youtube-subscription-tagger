@@ -5,12 +5,29 @@ from flask import Flask, render_template, request, jsonify
 import database as db
 import youtube_api as yt
 import os
+import queue
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import urllib.parse
 from version import __version__, __release_date__
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+
+ACTIVITY_MONTHS_DEFAULT = 6
+ACTIVITY_WORKERS = 6
+
+# Estado del relevamiento de actividad (una sola corrida a la vez)
+_activity_survey = {
+    "running": False,
+    "done": 0,
+    "total": 0,
+    "updated": 0,
+    "error": None,
+    "started_at": None,
+    "finished_at": None
+}
+_activity_lock = threading.Lock()
 
 NEWS_TAG = 'news'
 NEWS_WINDOW_HOURS = 48
@@ -116,6 +133,159 @@ def edit_tags():
         unique_tags=unique_tags,
         tag_colors=tag_colors,
         DEFAULT_TAG_COLOR=db.DEFAULT_TAG_COLOR
+    )
+
+
+def _survey_channel_activity(channel_ids_titles):
+    """Consulta YouTube y guarda la fecha del último video de cada canal."""
+    checked_at = yt.utc_now_iso()
+    service = yt.get_authenticated_service()
+    if not service:
+        raise yt.YouTubeApiError("No se pudo conectar con YouTube (autenticación).")
+
+    playlists = yt.get_uploads_playlist_ids(service, [cid for cid, _ in channel_ids_titles])
+
+    # Las conexiones se crean acá, en serie: si se crearan dentro de los hilos y el
+    # token estuviera vencido, varios intentarían renovarlo (o pedir autorización) a la vez.
+    service_pool = queue.Queue()
+    service_pool.put(service)
+    for _ in range(ACTIVITY_WORKERS - 1):
+        extra = yt.get_authenticated_service()
+        if not extra:
+            break
+        service_pool.put(extra)
+    workers = max(1, service_pool.qsize())
+
+    def fetch(channel_id):
+        uploads = playlists.get(channel_id)
+        if not uploads:
+            return channel_id, None
+        worker_service = service_pool.get()
+        try:
+            return channel_id, yt.get_latest_video_date(worker_service, uploads)
+        finally:
+            service_pool.put(worker_service)
+
+    pending = []
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(fetch, cid): cid for cid, _ in channel_ids_titles}
+        try:
+            for future in as_completed(futures):
+                channel_id, last_video_at = future.result()
+                pending.append((channel_id, last_video_at, checked_at))
+                with _activity_lock:
+                    _activity_survey["done"] += 1
+                if len(pending) >= 50:
+                    db.update_channels_activity(pending)
+                    with _activity_lock:
+                        _activity_survey["updated"] += len(pending)
+                    pending = []
+        except yt.YouTubeApiError:
+            for future in futures:
+                future.cancel()
+            if pending:
+                db.update_channels_activity(pending)
+                with _activity_lock:
+                    _activity_survey["updated"] += len(pending)
+            raise
+
+    if pending:
+        db.update_channels_activity(pending)
+        with _activity_lock:
+            _activity_survey["updated"] += len(pending)
+
+    db.set_last_activity_survey(checked_at)
+
+
+def _run_activity_survey(channel_ids_titles):
+    try:
+        _survey_channel_activity(channel_ids_titles)
+    except yt.YouTubeApiError as error:
+        logging.error(f"Relevamiento de actividad interrumpido: {error}")
+        with _activity_lock:
+            _activity_survey["error"] = str(error)
+    except Exception as error:  # noqa: BLE001 - queremos reportarlo en la UI
+        logging.exception("Error inesperado en el relevamiento de actividad")
+        with _activity_lock:
+            _activity_survey["error"] = f"Error inesperado: {error}"
+    finally:
+        with _activity_lock:
+            _activity_survey["running"] = False
+            _activity_survey["finished_at"] = yt.utc_now_iso()
+
+
+@app.route('/api/depuracion/relevar', methods=['POST'])
+def start_activity_survey():
+    """Arranca el relevamiento en segundo plano (1 unidad de cuota por canal)."""
+    data = request.get_json(silent=True) or {}
+    only_missing = bool(data.get('only_missing'))
+
+    with _activity_lock:
+        if _activity_survey["running"]:
+            return jsonify({"success": False, "message": "Ya hay un relevamiento en curso.", "state": dict(_activity_survey)}), 409
+
+    channels = db.get_channels_activity()
+    if only_missing:
+        channels = [c for c in channels if not c.get('last_checked_at')]
+    targets = [(c['channel_id'], c['title']) for c in channels]
+
+    if not targets:
+        return jsonify({"success": True, "message": "No hay canales para relevar.", "state": dict(_activity_survey)})
+
+    with _activity_lock:
+        _activity_survey.update({
+            "running": True,
+            "done": 0,
+            "total": len(targets),
+            "updated": 0,
+            "error": None,
+            "started_at": yt.utc_now_iso(),
+            "finished_at": None
+        })
+
+    threading.Thread(target=_run_activity_survey, args=(targets,), daemon=True).start()
+    return jsonify({"success": True, "state": dict(_activity_survey)})
+
+
+@app.route('/api/depuracion/estado')
+def activity_survey_state():
+    with _activity_lock:
+        state = dict(_activity_survey)
+    return jsonify({"success": True, "state": state})
+
+
+@app.route('/depuracion')
+def cleanup_page():
+    """Lista los canales sin videos nuevos hace más de N meses."""
+    try:
+        months = int(request.args.get('meses', ACTIVITY_MONTHS_DEFAULT))
+    except (TypeError, ValueError):
+        months = ACTIVITY_MONTHS_DEFAULT
+    months = max(1, min(months, 60))
+
+    cutoff = yt.utc_iso_hours_ago(months * 30 * 24)
+    channels = db.get_channels_activity()
+
+    inactive = [c for c in channels if c.get('last_video_at') and c['last_video_at'] < cutoff]
+    never_published = [c for c in channels if c.get('last_checked_at') and not c.get('last_video_at')]
+    not_checked = [c for c in channels if not c.get('last_checked_at')]
+
+    with _activity_lock:
+        state = dict(_activity_survey)
+
+    return render_template(
+        'depuracion.html',
+        months=months,
+        month_options=[3, 6, 12, 24],
+        inactive=inactive,
+        never_published=never_published,
+        not_checked_count=len(not_checked),
+        total_channels=len(channels),
+        tag_colors=db.get_tag_colors(),
+        DEFAULT_TAG_COLOR=db.DEFAULT_TAG_COLOR,
+        last_survey=db.get_last_activity_survey(),
+        survey_state=state,
+        now_iso=yt.utc_now_iso()
     )
 
 

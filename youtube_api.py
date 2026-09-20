@@ -381,6 +381,78 @@ def get_new_videos_for_channel(youtube_service, channel_id, channel_title, publi
     return videos
 
 
+class YouTubeApiError(Exception):
+    """Error de la API que corta un relevamiento (cuota, permisos, red)."""
+
+
+def get_uploads_playlist_ids(youtube_service, channel_ids):
+    """{channel_id: uploads_playlist_id} pidiendo de a 50 canales por llamada (1 unidad cada una)."""
+    playlists = {}
+    if not youtube_service or not channel_ids:
+        return playlists
+
+    ids = list(channel_ids)
+    for start in range(0, len(ids), 50):
+        chunk = ids[start:start + 50]
+        try:
+            response = youtube_service.channels().list(
+                part="contentDetails",
+                id=','.join(chunk),
+                maxResults=50
+            ).execute()
+        except HttpError as e:
+            status, reason, message = _extract_http_error_details(e)
+            _set_last_api_error(status=status, reason=reason, message=message, context='activity')
+            raise YouTubeApiError(build_user_facing_error_message(
+                "No se pudieron consultar los canales en YouTube.",
+                error_context='activity'
+            )) from e
+        except Exception as e:
+            raise YouTubeApiError(f"Error inesperado consultando canales: {e}") from e
+
+        for item in response.get('items', []):
+            uploads = (
+                item.get('contentDetails', {})
+                .get('relatedPlaylists', {})
+                .get('uploads')
+            )
+            if uploads:
+                playlists[item.get('id')] = uploads
+
+    return playlists
+
+
+def get_latest_video_date(youtube_service, uploads_playlist_id):
+    """Fecha ISO del video más reciente de un canal, o None si no tiene. 1 unidad por llamada."""
+    if not youtube_service or not uploads_playlist_id:
+        return None
+
+    try:
+        response = youtube_service.playlistItems().list(
+            part="contentDetails",
+            playlistId=uploads_playlist_id,
+            maxResults=1
+        ).execute()
+    except HttpError as e:
+        status, reason, message = _extract_http_error_details(e)
+        # Una playlist inexistente o privada no debe cortar todo el relevamiento
+        if status in (403, 404) and reason in ('playlistNotFound', 'playlistItemsNotAccessible'):
+            return None
+        _set_last_api_error(status=status, reason=reason, message=message, context='activity')
+        raise YouTubeApiError(build_user_facing_error_message(
+            "No se pudieron consultar los videos en YouTube.",
+            error_context='activity'
+        )) from e
+    except Exception as e:
+        raise YouTubeApiError(f"Error inesperado consultando videos: {e}") from e
+
+    items = response.get('items', [])
+    if not items:
+        return None
+    details = items[0].get('contentDetails', {})
+    return details.get('videoPublishedAt')
+
+
 def utc_now_iso():
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
 
