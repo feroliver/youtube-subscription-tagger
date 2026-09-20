@@ -66,9 +66,10 @@ def index():
         user_channel_title = yt.get_my_channel_info(service)
 
     channels = db.get_all_channels()
-    unique_tags = db.get_unique_tags()
+    unique_tags = db.get_unique_tags(channels)
     tag_colors = db.get_tag_colors()
     favorites_new_count = db.get_favorite_video_cache_count()
+    untagged_count = sum(1 for channel in channels if not channel.get('tags'))
 
     if not channels and service and user_channel_title is not None:
         logging.info("Database is empty. Fetching subscriptions from YouTube API...")
@@ -82,7 +83,8 @@ def index():
                     sub['thumbnail_url']
                 )
             channels = db.get_all_channels()
-            unique_tags = db.get_unique_tags()
+            unique_tags = db.get_unique_tags(channels)
+            untagged_count = sum(1 for channel in channels if not channel.get('tags'))
         elif yt_subscriptions is None:
             logging.error("Failed to fetch subscriptions from YouTube API during initial load.")
             return yt.build_user_facing_error_message(
@@ -99,7 +101,8 @@ def index():
         tag_colors=tag_colors,
         DEFAULT_TAG_COLOR=db.DEFAULT_TAG_COLOR,
         user_channel_title=user_channel_title,
-        favorites_new_count=favorites_new_count
+        favorites_new_count=favorites_new_count,
+        untagged_count=untagged_count
     )
 
 
@@ -112,6 +115,21 @@ def edit_tags():
         'tags.html',
         unique_tags=unique_tags,
         tag_colors=tag_colors,
+        DEFAULT_TAG_COLOR=db.DEFAULT_TAG_COLOR
+    )
+
+
+@app.route('/taguear')
+def tag_pending():
+    """Modo de tagueo rápido: recorre de a uno los canales sin tags."""
+    pending = db.get_untagged_channels()
+    tag_counts = db.get_tag_usage_counts()
+    popular_tags = sorted(tag_counts.items(), key=lambda item: (-item[1], item[0].lower()))
+    return render_template(
+        'taguear.html',
+        pending=pending,
+        popular_tags=popular_tags,
+        tag_colors=db.get_tag_colors(),
         DEFAULT_TAG_COLOR=db.DEFAULT_TAG_COLOR
     )
 
@@ -339,7 +357,7 @@ def refresh_from_youtube():
     logging.info("Database update complete after refresh.")
 
     updated_channels = db.get_all_channels()
-    updated_tags = db.get_unique_tags()
+    updated_tags = db.get_unique_tags(updated_channels)
     updated_colors = db.get_tag_colors()
     return jsonify({
         "success": True,
@@ -362,7 +380,7 @@ def update_tags(channel_id):
     success = db.update_channel_tags(channel_id, tags_list)
 
     if success:
-        updated_channel_data = next((c for c in db.get_all_channels() if c['channel_id'] == channel_id), None)
+        updated_channel_data = db.get_channel(channel_id)
         current_tags = updated_channel_data.get('tags', []) if updated_channel_data else []
         unique_tags = db.get_unique_tags()
         tag_colors = db.get_tag_colors()
@@ -420,12 +438,10 @@ def update_rating(channel_id):
     success = db.update_channel_rating(channel_id, rating_value)
 
     if success:
-        updated_channels = db.get_all_channels()
         return jsonify({
             "success": True,
             "channel_id": channel_id,
-            "rating": rating_value,
-            "channels": updated_channels
+            "rating": rating_value
         })
 
     return jsonify({"success": False, "message": "Failed to update rating in database."}), 500

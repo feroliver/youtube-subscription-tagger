@@ -189,6 +189,62 @@ def get_favorite_channels(min_rating=4):
     return favorites
 
 
+def get_channel(channel_id):
+    """Retrieves a single channel by id (avoids scanning the whole table)."""
+    conn = get_db_connection()
+    channel = None
+    if conn:
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT channel_id, title, thumbnail_url, tags, rating
+                FROM channels
+                WHERE channel_id = ?
+                """,
+                (channel_id,)
+            )
+            row = cursor.fetchone()
+            if row:
+                channel = dict(row)
+                try:
+                    channel['tags'] = json.loads(channel.get('tags', '[]') or '[]')
+                except json.JSONDecodeError:
+                    channel['tags'] = []
+        except sqlite3.Error as e:
+            logging.error(f"Error fetching channel {channel_id}: {e}")
+        finally:
+            conn.close()
+    return channel
+
+
+def get_tag_usage_counts():
+    """Returns {tag: cantidad de canales que lo usan}, leyendo solo la columna tags."""
+    conn = get_db_connection()
+    counts = {}
+    if conn:
+        try:
+            cursor = conn.cursor()
+            cursor.execute('SELECT tags FROM channels')
+            for row in cursor.fetchall():
+                try:
+                    tags = json.loads(row['tags'] or '[]')
+                except json.JSONDecodeError:
+                    tags = []
+                for tag in tags:
+                    counts[tag] = counts.get(tag, 0) + 1
+        except sqlite3.Error as e:
+            logging.error(f"Error counting tag usage: {e}")
+        finally:
+            conn.close()
+    return counts
+
+
+def get_untagged_channels():
+    """Retrieves channels without any tag, ordered by title."""
+    return [channel for channel in get_all_channels() if not channel.get('tags')]
+
+
 def get_channels_by_tag(tag):
     """Retrieves channels that have the given tag (case-insensitive), ordered by title."""
     wanted = (tag or '').strip().lower()
@@ -201,13 +257,17 @@ def get_channels_by_tag(tag):
     return sorted(channels, key=lambda channel: (channel.get('title') or '').lower())
 
 
-def get_unique_tags():
-    """Retrieves a list of all unique tags used across all channels."""
-    all_channels = get_all_channels()
+def get_unique_tags(channels=None):
+    """Retrieves a sorted list of all unique tags.
+
+    Pass an already loaded list of channels to avoid reading the table again.
+    """
+    if channels is None:
+        return sorted(get_tag_usage_counts().keys())
     unique_tags = set()
-    for channel in all_channels:
+    for channel in channels:
         unique_tags.update(channel.get('tags', []))
-    return sorted(list(unique_tags))
+    return sorted(unique_tags)
 
 
 def set_tag_color(tag, color):

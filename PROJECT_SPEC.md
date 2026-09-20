@@ -218,12 +218,15 @@ Objetivo: conservar el último snapshot utilizable de videos nuevos de favoritos
 ### 8.4 `POST /api/rating/<channel_id>`
 - **Entrada JSON:** `{ "rating": 1..5 | null }`
 - **Objetivo:** actualizar rating de canal.
-- **Salida:** estado y listado de canales actualizado.
+- **Salida:** estado, id de canal y rating guardado (no devuelve el listado completo).
 
 ### 8.5 `GET /`
 - **Objetivo:** vista principal de canales, filtros y acciones.
 
-### 8.6 `GET /nuevos-favoritos`
+### 8.6 `GET /taguear`
+- **Objetivo:** modo de tagueo rápido, recorre de a uno los canales sin ningún tag, con los tags más usados a un click y rating por estrellas.
+
+### 8.7 `GET /nuevos-favoritos`
 - **Objetivo:** vista de videos nuevos para favoritos con modos de visualización.
 
 ---

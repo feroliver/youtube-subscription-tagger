@@ -173,7 +173,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Actualiza la lista de botones de filtro y la lista interactiva de tags
     function updateTagFilters(uniqueTags) {
-        if (!tagFilterList || !allUniqueTagsList) return;
+        // El catálogo de tags (allUniqueTagsList) vive en /tags: no debe impedir
+        // que se actualicen los botones de filtro de esta página.
+        if (!tagFilterList) return;
 
         // --- Update Filter Buttons ---
         const currentActiveButtons = Array.from(tagFilterList.querySelectorAll('.tag-filter.selected'))
@@ -347,12 +349,42 @@ document.addEventListener('DOMContentLoaded', () => {
         setTimeout(() => card.classList.remove('flash-highlight'), 2000);
     }
 
+    // Índice de búsqueda: leer el DOM de cada tarjeta en cada filtrada costaba ~25 ms
+    // con ~870 canales, así que se calcula una vez y se actualiza al guardar tags.
+    const cardIndex = new WeakMap();
+
+    function readCardTags(card) {
+        try {
+            const tags = JSON.parse(card.dataset.tags || '[]');
+            return Array.isArray(tags) ? tags : [];
+        } catch (e) {
+            console.error('Error parsing tags data from card:', card.dataset.tags, e);
+            return [];
+        }
+    }
+
+    function indexCard(card) {
+        const tags = readCardTags(card);
+        const title = card.querySelector('.channel-info h3 a')?.textContent?.toLowerCase() || '';
+        const entry = {
+            tags,
+            searchText: `${title} ${tags.join(' ').toLowerCase()}`
+        };
+        cardIndex.set(card, entry);
+        return entry;
+    }
+
+    function getCardEntry(card) {
+        return cardIndex.get(card) || indexCard(card);
+    }
+
+    function indexAllCards() {
+        channelListContainer?.querySelectorAll('.channel-card').forEach(indexCard);
+    }
+
     function channelMatchesSearch(card, searchText) {
         if (!searchText) return true;
-
-        const title = card.querySelector('.channel-info h3 a')?.textContent?.toLowerCase() || '';
-        const tags = card.querySelector('.channel-info .current-tags')?.textContent?.toLowerCase() || '';
-        return title.includes(searchText) || tags.includes(searchText);
+        return getCardEntry(card).searchText.includes(searchText);
     }
 
     function channelMatchesRating(card, selectedRatings) {
@@ -384,15 +416,7 @@ document.addEventListener('DOMContentLoaded', () => {
         cards.forEach(card => {
             let passesTags = true;
             if (!showAllTags) {
-                let tagsOnCard = [];
-                try {
-                    const tagsData = card.dataset.tags;
-                    tagsOnCard = tagsData ? JSON.parse(tagsData) : [];
-                    if (!Array.isArray(tagsOnCard)) tagsOnCard = [];
-                } catch (e) {
-                    console.error("Error parsing tags data from card:", card.dataset.tags, e);
-                    tagsOnCard = [];
-                }
+                const tagsOnCard = getCardEntry(card).tags;
                 passesTags = selectedTags.every(tag => {
                     if (tag === 'no-tag') return tagsOnCard.length === 0;
                     return tagsOnCard.includes(tag);
@@ -455,7 +479,7 @@ document.addEventListener('DOMContentLoaded', () => {
              const thumbnailUrl = channel.thumbnail_url || '/static/placeholder.png';
 
              card.innerHTML = `
-                <img src="${thumbnailUrl}" alt="${escapeHtml(channel.title)} thumbnail" class="thumbnail">
+                <img src="${thumbnailUrl}" alt="${escapeHtml(channel.title)} thumbnail" class="thumbnail" loading="lazy" decoding="async">
                 <div class="channel-info">
                     <h3>
                         <a href="https://www.youtube.com/channel/${channel.channel_id}" target="_blank" rel="noopener noreferrer" title="Visit channel on YouTube">
@@ -476,6 +500,8 @@ document.addEventListener('DOMContentLoaded', () => {
              `;
              channelListContainer.appendChild(card);
          });
+
+        indexAllCards();
 
         if (channelCountSpan) {
             channelCountSpan.textContent = channels.length;
@@ -511,7 +537,10 @@ document.addEventListener('DOMContentLoaded', () => {
                         window.tagColors = result.tag_colors;
                         updateChannelTagsDisplay(channelId, result.tags);
                         const card = button.closest('.channel-card');
-                        if(card) card.dataset.tags = JSON.stringify(result.tags);
+                        if (card) {
+                            card.dataset.tags = JSON.stringify(result.tags);
+                            indexCard(card);
+                        }
                         
                         updateTagFilters(result.unique_tags);
                         
@@ -819,11 +848,15 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // Initial filter application (show all)
+    indexAllCards();
     filterChannelsByTag();
 
     if (searchInput) {
+        // Sin espera, cada tecla filtraba las ~870 tarjetas y se sentía trabado
+        let searchTimer = null;
         searchInput.addEventListener('input', () => {
-            filterChannelsByTag();
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(filterChannelsByTag, 120);
         });
     }
 

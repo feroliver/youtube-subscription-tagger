@@ -641,6 +641,8 @@ header h1 {
     line-height: 1;
 }
 
+.clear-rating[hidden] { display: none; }
+
 .clear-rating:hover { color: var(--color-danger-fg); }
 
 /* === Favorites link / page === */
@@ -1137,3 +1139,251 @@ header h1 {
 /* === Burbuja del botón News === */
 .favorites-count.is-loading { opacity: 0.6; }
 .favorites-count.is-error { background-color: var(--color-attention-fg); }
+
+/* === Link a "Taguear pendientes" (sidebar) === */
+.tag-pending-link {
+    margin-top: 8px;
+    justify-content: flex-start;
+    gap: 6px;
+}
+
+.tag-pending-count {
+    margin-left: auto;
+    background-color: var(--color-accent-emphasis);
+    color: var(--color-fg-on-emphasis);
+    border-radius: 2em;
+    min-width: 20px;
+    text-align: center;
+    padding: 0 6px;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 18px;
+}
+
+/* === Modo de tagueo rápido === */
+.tagger-page {
+    max-width: 820px;
+    margin: 24px auto;
+    padding: 0 24px 40px;
+}
+
+.tagger-progress { margin-bottom: 16px; }
+
+.tagger-progress-text {
+    font-size: 13px;
+    color: var(--color-fg-muted);
+    margin-bottom: 6px;
+}
+
+.tagger-progress-bar {
+    height: 6px;
+    border-radius: 3px;
+    background-color: var(--color-neutral-muted);
+    overflow: hidden;
+}
+
+.tagger-progress-fill {
+    height: 100%;
+    width: 0;
+    background-color: var(--color-success-emphasis);
+    transition: width 0.25s ease;
+}
+
+.tagger-card {
+    background-color: var(--color-canvas-default);
+    border: 1px solid var(--color-border-default);
+    border-radius: var(--radius);
+    padding: 20px;
+}
+
+.tagger-card[hidden], .tagger-empty[hidden] { display: none; }
+
+.tagger-channel {
+    display: flex;
+    align-items: flex-start;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+.tagger-thumbnail {
+    width: 72px;
+    height: 72px;
+    border-radius: 50%;
+    object-fit: cover;
+    background-color: var(--color-canvas-subtle);
+    flex-shrink: 0;
+}
+
+.tagger-channel-meta { min-width: 0; flex: 1; }
+
+.tagger-channel-meta h2 {
+    margin: 0 0 4px;
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--color-fg-default);
+    overflow-wrap: anywhere;
+}
+
+.tagger-channel-link {
+    font-size: 13px;
+    color: var(--color-accent-fg);
+    text-decoration: none;
+}
+
+.tagger-channel-link:hover { text-decoration: underline; }
+
+.tagger-selected {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    min-height: 32px;
+    margin: 16px 0 12px;
+    padding: 6px;
+    border: 1px dashed var(--color-border-default);
+    border-radius: var(--radius);
+}
+
+.tagger-selected-empty {
+    font-size: 13px;
+    color: var(--color-fg-subtle);
+    padding: 0 4px;
+}
+
+.tagger-selected-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: none;
+    border-radius: 2em;
+    padding: 3px 10px;
+    font-size: 13px;
+    color: #1f2328;
+    cursor: pointer;
+}
+
+.tagger-selected-remove { font-size: 11px; opacity: 0.7; }
+
+.tagger-input-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+
+#tagger-input {
+    flex: 1;
+    min-width: 220px;
+    padding: 6px 12px;
+    font-size: 14px;
+    border: 1px solid var(--color-border-default);
+    border-radius: var(--radius);
+    background-color: var(--color-canvas-default);
+    color: var(--color-fg-default);
+}
+
+#tagger-input:focus {
+    outline: none;
+    border-color: var(--color-accent-emphasis);
+    box-shadow: var(--color-shadow-focus);
+}
+
+.tagger-primary-button,
+.tagger-secondary-button {
+    padding: 6px 16px;
+    font-size: 14px;
+    font-weight: 500;
+    border-radius: var(--radius);
+    cursor: pointer;
+    border: 1px solid var(--color-btn-border);
+    white-space: nowrap;
+}
+
+.tagger-primary-button {
+    background-color: var(--color-success-emphasis);
+    border-color: var(--color-success-emphasis);
+    color: var(--color-fg-on-emphasis);
+}
+
+.tagger-primary-button:hover:not(:disabled) { background-color: var(--color-success-hover); }
+
+.tagger-primary-button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.tagger-secondary-button {
+    background-color: var(--color-btn-bg);
+    color: var(--color-fg-default);
+}
+
+.tagger-secondary-button:hover { background-color: var(--color-btn-hover-bg); }
+
+.tagger-hint {
+    margin: 10px 0 0;
+    font-size: 12px;
+    color: var(--color-fg-subtle);
+}
+
+.tagger-popular {
+    margin-top: 20px;
+    border-top: 1px solid var(--color-border-muted);
+    padding-top: 16px;
+}
+
+.tagger-popular h3 {
+    margin: 0 0 10px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-fg-muted);
+}
+
+.tagger-popular-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.tagger-tag-option {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 2px solid transparent;
+    border-radius: 2em;
+    padding: 3px 10px;
+    font-size: 13px;
+    color: #1f2328;
+    cursor: pointer;
+    opacity: 0.85;
+}
+
+.tagger-tag-option:hover { opacity: 1; }
+
+.tagger-tag-option.selected {
+    border-color: var(--color-fg-default);
+    opacity: 1;
+}
+
+.tagger-tag-count {
+    font-size: 11px;
+    opacity: 0.65;
+    font-variant-numeric: tabular-nums;
+}
+
+.tagger-empty {
+    text-align: center;
+    padding: 48px 16px;
+    background-color: var(--color-canvas-default);
+    border: 1px solid var(--color-border-default);
+    border-radius: var(--radius);
+}
+
+.tagger-empty h2 { margin: 0 0 8px; font-size: 18px; }
+.tagger-empty p { color: var(--color-fg-muted); margin: 0 0 16px; }
+
+/* Con ~870 tarjetas, dejar que el navegador saltee el cálculo de las que
+   están fuera de pantalla hace que filtrar y buscar no se sienta trabado. */
+.channel-card {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 150px;
+}
