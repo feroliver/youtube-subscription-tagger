@@ -118,3 +118,129 @@
         })
         .catch(() => { /* la página sigue siendo útil sin el estado */ });
 })();
+
+// Edición de rating y tags directamente en la tabla, como en la pantalla principal.
+(function () {
+    const table = document.querySelector('.cleanup-page');
+    if (!table) return;
+
+    function tagColor(tag) {
+        return (window.tagColors && window.tagColors[tag]) || window.DEFAULT_TAG_COLOR || '#cccccc';
+    }
+
+    function escapeHtml(text) {
+        return String(text ?? '')
+            .replaceAll('&', '&amp;')
+            .replaceAll('<', '&lt;')
+            .replaceAll('>', '&gt;')
+            .replaceAll('"', '&quot;')
+            .replaceAll("'", '&#39;');
+    }
+
+    function flash(cell, ok) {
+        cell.classList.add(ok ? 'cell-saved' : 'cell-error');
+        setTimeout(() => cell.classList.remove('cell-saved', 'cell-error'), 1200);
+    }
+
+    function renderStars(container, rating) {
+        const value = Number.isInteger(rating) ? rating : 0;
+        container.querySelectorAll('.star').forEach(star => {
+            star.classList.toggle('filled', parseInt(star.dataset.value, 10) <= value);
+        });
+        const clear = container.querySelector('.clear-rating');
+        if (clear) clear.hidden = value === 0;
+    }
+
+    function renderTags(cell, tags) {
+        cell.dataset.tags = tags.join(', ');
+        const display = cell.querySelector('.cleanup-tags-display');
+        display.innerHTML = tags.length
+            ? tags.map(tag => `<span class="tag-display" style="background-color: ${tagColor(tag)};">${escapeHtml(tag)}</span>`).join('')
+            : '<span class="cleanup-muted">sin tags</span>';
+    }
+
+    async function saveRating(container, value) {
+        const channelId = container.dataset.channelId;
+        const cell = container.closest('td');
+        try {
+            const response = await fetch(`/api/rating/${channelId}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ rating: value })
+            });
+            const result = await response.json();
+            if (!response.ok || !result.success) throw new Error(result.message || 'Error');
+            renderStars(container, result.rating);
+            flash(cell, true);
+        } catch (error) {
+            console.error('Error guardando rating:', error);
+            flash(cell, false);
+        }
+    }
+
+    async function saveTags(cell, value) {
+        const channelId = cell.dataset.channelId;
+        try {
+            const response = await fetch(`/api/tags/${channelId}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ tags: value })
+            });
+            const result = await response.json();
+            if (!response.ok || !result.success) throw new Error(result.message || 'Error');
+            window.tagColors = result.tag_colors || window.tagColors;
+            renderTags(cell, result.tags || []);
+            flash(cell, true);
+        } catch (error) {
+            console.error('Error guardando tags:', error);
+            renderTags(cell, (cell.dataset.tags || '').split(',').map(t => t.trim()).filter(Boolean));
+            flash(cell, false);
+        }
+    }
+
+    function openTagEditor(cell) {
+        if (cell.querySelector('input')) return;
+        const original = cell.dataset.tags || '';
+        const display = cell.querySelector('.cleanup-tags-display');
+        display.hidden = true;
+
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'cleanup-tags-input';
+        input.value = original;
+        input.placeholder = 'tags separados por coma';
+        input.setAttribute('list', 'all-tags');
+        cell.appendChild(input);
+        input.focus();
+        input.select();
+
+        let closed = false;
+        const close = (save) => {
+            if (closed) return;
+            closed = true;
+            const value = input.value.trim();
+            input.remove();
+            display.hidden = false;
+            if (save && value !== original) saveTags(cell, value);
+        };
+
+        input.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter') { event.preventDefault(); close(true); }
+            if (event.key === 'Escape') { event.preventDefault(); close(false); }
+        });
+        input.addEventListener('blur', () => close(true));
+    }
+
+    table.addEventListener('click', (event) => {
+        const star = event.target.closest('.star');
+        const clear = event.target.closest('.clear-rating');
+        const stars = event.target.closest('.rating-stars');
+        if (stars && (star || clear)) {
+            saveRating(stars, star ? parseInt(star.dataset.value, 10) : null);
+            return;
+        }
+
+        const tagsCell = event.target.closest('.cleanup-tags-cell');
+        if (tagsCell) openTagEditor(tagsCell);
+    });
+})();

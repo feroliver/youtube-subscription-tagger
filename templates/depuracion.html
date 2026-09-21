@@ -84,9 +84,19 @@
                                     <span class="cleanup-muted">sin videos</span>
                                 {% endif %}
                             </td>
-                            <td>{% if channel.rating %}{{ '★' * channel.rating }}{% else %}<span class="cleanup-muted">—</span>{% endif %}</td>
-                            <td>
-                                {% for tag in channel.tags %}<span class="tag-display" style="background-color: {{ tag_colors.get(tag, DEFAULT_TAG_COLOR) }};">{{ tag }}</span>{% else %}<span class="cleanup-muted">sin tags</span>{% endfor %}
+                            <td class="cleanup-rating-cell">
+                                {% set current_rating = channel.rating if channel.rating is not none else 0 %}
+                                <span class="rating-stars" data-channel-id="{{ channel.channel_id }}">
+                                    {% for i in range(1, 6) %}
+                                        <span class="star {% if i <= current_rating %}filled{% endif %}" data-value="{{ i }}">&#9733;</span>
+                                    {% endfor %}
+                                    <span class="clear-rating" title="Sacar rating" {% if current_rating == 0 %}hidden{% endif %}>&#10006;</span>
+                                </span>
+                            </td>
+                            <td class="cleanup-tags-cell" data-channel-id="{{ channel.channel_id }}" data-tags="{{ channel.tags|join(', ') }}" title="Click para editar los tags">
+                                <span class="cleanup-tags-display">
+                                    {% for tag in channel.tags %}<span class="tag-display" style="background-color: {{ tag_colors.get(tag, DEFAULT_TAG_COLOR) }};">{{ tag }}</span>{% else %}<span class="cleanup-muted">sin tags</span>{% endfor %}
+                                </span>
                             </td>
                         </tr>
                     {% endfor %}
@@ -117,6 +127,13 @@
         {% endif %}
     </main>
 
+    <datalist id="all-tags">
+        {% for tag in unique_tags %}<option value="{{ tag }}"></option>{% endfor %}
+    </datalist>
+    <script>
+        window.tagColors = {{ tag_colors|tojson|safe }};
+        window.DEFAULT_TAG_COLOR = '{{ DEFAULT_TAG_COLOR }}';
+    </script>
     <script src="{{ url_for('static', filename='depuracion.js') }}"></script>
     <script src="{{ url_for('static', filename='theme.js') }}"></script>
 </body>

@@ -282,6 +282,7 @@ def cleanup_page():
         not_checked_count=len(not_checked),
         total_channels=len(channels),
         tag_colors=db.get_tag_colors(),
+        unique_tags=db.get_unique_tags(),
         DEFAULT_TAG_COLOR=db.DEFAULT_TAG_COLOR,
         last_survey=db.get_last_activity_survey(),
         survey_state=state,

@@ -1576,3 +1576,22 @@ header h1 {
 .cleanup-date-cell { white-space: nowrap; }
 .cleanup-muted { color: var(--color-fg-subtle); }
 .cleanup-empty { color: var(--color-fg-muted); font-size: 13px; }
+
+/* Edición en la tabla de depuración */
+.cleanup-rating-cell .rating-stars { margin: 0; font-size: 14px; white-space: nowrap; }
+.cleanup-tags-cell { cursor: text; min-width: 180px; }
+.cleanup-tags-cell:hover { background-color: var(--color-canvas-subtle); }
+
+.cleanup-tags-input {
+    width: 100%;
+    padding: 3px 8px;
+    font-size: 12px;
+    border: 1px solid var(--color-accent-emphasis);
+    border-radius: var(--radius);
+    background-color: var(--color-canvas-default);
+    color: var(--color-fg-default);
+}
+
+.cleanup-tags-input:focus { outline: none; box-shadow: var(--color-shadow-focus); }
+.cleanup-table td.cell-saved { box-shadow: inset 2px 0 0 var(--color-success-emphasis); }
+.cleanup-table td.cell-error { box-shadow: inset 2px 0 0 var(--color-danger-emphasis); }

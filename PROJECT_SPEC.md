@@ -227,7 +227,7 @@ Objetivo: conservar el último snapshot utilizable de videos nuevos de favoritos
 - **Objetivo:** modo de tagueo rápido, recorre de a uno los canales sin ningún tag, con los tags más usados a un click y rating por estrellas.
 
 ### 8.7 `GET /depuracion`
-- **Objetivo:** listar los canales sin videos nuevos hace más de N meses (6 por defecto, también 3, 12 y 24), con fecha del último video, rating y tags.
+- **Objetivo:** listar los canales sin videos nuevos hace más de N meses (6 por defecto, también 3, 12 y 24), con fecha del último video, rating y tags. El rating y los tags se editan en la misma tabla, reutilizando `/api/rating` y `/api/tags`.
 
 ### 8.8 `POST /api/depuracion/relevar`
 - **Entrada JSON:** `{ "only_missing": true|false }`
