@@ -15,6 +15,9 @@ client_secrets.json
 subscriptions.db
 *.log
 
+# Notas locales para agentes (rutas y datos de esta máquina)
+AGENTS.md
+
 # Archivos específicos de OS
 .DS_Store
 Thumbs.db
