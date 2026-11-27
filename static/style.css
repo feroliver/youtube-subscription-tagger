@@ -894,6 +894,111 @@ header h1 {
 
 .edit-tags-link svg { flex-shrink: 0; }
 
+/* === Botón de ayuda (header) === */
+.help-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border: 1px solid var(--color-btn-border);
+    border-radius: 50%;
+    color: var(--color-fg-muted);
+    font-size: 16px;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.help-button:hover {
+    background-color: var(--color-canvas-subtle);
+    color: var(--color-fg-default);
+    border-color: var(--color-border-default);
+}
+
+.help-button:focus-visible { outline: none; box-shadow: var(--color-shadow-focus); }
+
+/* === Página de ayuda === */
+.help-page {
+    max-width: 860px;
+    margin: 24px auto;
+    padding: 0 24px 48px;
+}
+
+.help-toc {
+    background-color: var(--color-canvas-subtle);
+    border: 1px solid var(--color-border-default);
+    border-radius: var(--radius);
+    padding: 12px 20px;
+    margin-bottom: 24px;
+}
+
+.help-toc h2 { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
+.help-toc ol { margin: 0; padding-left: 20px; columns: 2; column-gap: 32px; }
+.help-toc a { color: var(--color-accent-fg); text-decoration: none; }
+.help-toc a:hover { text-decoration: underline; }
+
+.help-section {
+    border-top: 1px solid var(--color-border-muted);
+    padding-top: 8px;
+    margin-bottom: 20px;
+    scroll-margin-top: 16px;
+}
+
+.help-section h2 { font-size: 18px; font-weight: 600; margin: 8px 0; }
+.help-section h3 { font-size: 14px; font-weight: 600; margin: 14px 0 4px; }
+.help-section p, .help-section li { color: var(--color-fg-default); }
+.help-section ul, .help-section ol { padding-left: 22px; }
+.help-section li { margin-bottom: 4px; }
+.help-section a { color: var(--color-accent-fg); }
+
+.help-section kbd {
+    display: inline-block;
+    padding: 0 5px;
+    font: 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+    line-height: 18px;
+    color: var(--color-fg-default);
+    background-color: var(--color-canvas-subtle);
+    border: 1px solid var(--color-border-default);
+    border-bottom-width: 2px;
+    border-radius: 4px;
+}
+
+.help-callout {
+    border-left: 3px solid var(--color-attention-fg);
+    background-color: var(--color-canvas-subtle);
+    padding: 8px 12px;
+    border-radius: 0 var(--radius) var(--radius) 0;
+}
+
+/* === Página de autorización con Google === */
+.auth-panel {
+    border: 1px solid var(--color-border-default);
+    border-radius: var(--radius);
+    padding: 20px 24px;
+}
+
+.auth-panel h2 { margin: 0 0 8px; font-size: 18px; font-weight: 600; }
+.auth-panel h3 { margin: 20px 0 4px; font-size: 14px; font-weight: 600; }
+.auth-panel ol { padding-left: 22px; }
+
+.auth-button {
+    display: inline-block;
+    margin: 8px 0;
+    text-decoration: none;
+}
+
+.auth-error {
+    color: var(--color-danger-fg);
+    font-weight: 600;
+    margin: 16px 0 0;
+}
+
+@media (max-width: 768px) {
+    .help-page { padding: 0 16px 32px; }
+    .help-toc ol { columns: 1; }
+}
+
 /* === Tag editor page === */
 .tags-page {
     max-width: 1100px;

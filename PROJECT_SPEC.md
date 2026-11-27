@@ -133,10 +133,11 @@ Objetivo: conservar el último snapshot utilizable de videos nuevos de favoritos
   - lectura de duración por lote de videos.
 
 ### 6.2 OAuth 2.0
-- Flujo de app instalada con servidor local temporal para consentimiento.
+- Autorización desde la propia web: si no hay credenciales válidas, la app muestra una página con el botón «Autorizar con Google» (`/autorizar` → Google → `/oauth2callback`), con redirección loopback a `127.0.0.1` y PKCE.
+- Desde una terminal se puede usar el flujo de app instalada (`get_authenticated_service(interactive=True)`).
 - Persistencia de credenciales en token local reutilizable.
 - Reintento con refresh token cuando expira.
-- Invalidación de token local cuando hay errores de autorización.
+- Invalidación de token local cuando Google rechaza el permiso (`invalid_grant`). Un fallo de red no borra el token: la página ofrece reintentar.
 
 ---
 
@@ -144,7 +145,7 @@ Objetivo: conservar el último snapshot utilizable de videos nuevos de favoritos
 
 ### 7.1 Inicio de aplicación y autenticación
 1. Verifica existencia de token local.
-2. Si falta o es inválido, inicia flujo OAuth.
+2. Si falta o es inválido, muestra la página de autorización con el botón «Autorizar con Google» (o «Reintentar» si el problema es de red).
 3. Construye cliente YouTube.
 4. Si DB está vacía, ejecuta importación inicial de suscripciones.
 
@@ -240,6 +241,12 @@ Objetivo: conservar el último snapshot utilizable de videos nuevos de favoritos
 ### 8.10 `GET /nuevos-favoritos`
 - **Objetivo:** vista de videos nuevos para favoritos con modos de visualización.
 
+### 8.11 `GET /autorizar` y `GET /oauth2callback`
+- **Objetivo:** autorizar la app con Google desde el navegador. `/autorizar` redirige a Google; Google vuelve a `/oauth2callback`, que guarda el token y redirige a `/`. Si el usuario cancela o algo falla, el mensaje se muestra en la página de autorización.
+
+### 8.12 `GET /ayuda`
+- **Objetivo:** instrucciones de uso de la aplicación. Se accede desde el botón “?” del encabezado de la vista principal.
+
 ---
 
 ## 9) Reglas de negocio
@@ -290,6 +297,7 @@ Objetivo: conservar el último snapshot utilizable de videos nuevos de favoritos
   - acción de refresh,
   - acceso a vista de nuevos favoritos con contador,
   - acceso a YouTube y a la vista News (canales con tag `news`, últimas 48 h) con contador,
+  - botón “?” que lleva a las instrucciones de uso,
   - estado de operaciones.
 
 - Sidebar sticky:

@@ -6,8 +6,9 @@ import json
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 
+from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
-from google_auth_oauthlib.flow import InstalledAppFlow
+from google_auth_oauthlib.flow import Flow, InstalledAppFlow
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
@@ -20,6 +21,13 @@ CLIENT_SECRETS_FILE = 'client_secrets.json'
 TOKEN_PICKLE_FILE = 'token.pickle'
 
 _last_api_error = None
+
+# Por qué no hay credenciales válidas: {"kind": "auth" | "network" | "config", "message": str}
+_auth_problem = None
+
+# Autorizaciones iniciadas desde la web, a la espera de que Google vuelva al callback.
+# Se guarda el objeto Flow completo porque tiene el code_verifier (PKCE) del pedido.
+_pending_web_flows = {}
 
 
 def _set_last_api_error(status=None, reason=None, message=None, context=None):
@@ -96,8 +104,33 @@ def build_user_facing_error_message(default_message, error_context=None):
     return details.get('message') or default_message
 
 
-def get_authenticated_service():
-    """Authenticates the user and returns a YouTube API service object."""
+def get_auth_problem():
+    """Motivo de la última falla al obtener credenciales, o None si no hubo."""
+    return _auth_problem
+
+
+def _set_auth_problem(kind, message):
+    global _auth_problem
+    _auth_problem = {"kind": kind, "message": message}
+
+
+def _save_credentials(credentials):
+    try:
+        with open(TOKEN_PICKLE_FILE, 'wb') as token:
+            pickle.dump(credentials, token)
+        logging.info(f"Credentials saved to {TOKEN_PICKLE_FILE}")
+    except Exception as e:
+        logging.error(f"Error saving token file: {e}")
+
+
+def get_authenticated_service(interactive=False):
+    """Returns a YouTube API service object, or None if there are no valid credentials.
+
+    With interactive=False (the web app) it never opens a browser: it records the
+    reason in get_auth_problem() so the page can offer the "Autorizar con Google" button.
+    interactive=True keeps the old desktop flow, for use from a terminal.
+    """
+    global _auth_problem
     credentials = None
     if os.path.exists(TOKEN_PICKLE_FILE):
         try:
@@ -107,47 +140,87 @@ def get_authenticated_service():
             logging.error(f"Error loading token file: {e}, attempting re-authentication.")
             credentials = None
 
+    missing_reason = "Todavía no autorizaste la app con tu cuenta de Google."
     if not credentials or not credentials.valid:
         if credentials and credentials.expired and credentials.refresh_token:
             try:
                 credentials.refresh(Request())
                 logging.info("Credentials refreshed successfully.")
-            except Exception as e:
+            except RefreshError as e:
+                # Google rechazó el permiso guardado (vencido o revocado): no sirve más.
                 logging.warning(f"Could not refresh credentials: {e}. Need re-authentication.")
                 if os.path.exists(TOKEN_PICKLE_FILE):
                     os.remove(TOKEN_PICKLE_FILE)
                 credentials = None
+                missing_reason = "El permiso que le habías dado a la app en Google venció o fue revocado."
+            except Exception as e:
+                # Sin red o Google caído: el token puede seguir sirviendo, no se borra.
+                logging.warning(f"Could not reach Google to refresh credentials: {e}")
+                _set_auth_problem('network', "No se pudo conectar con Google. Revisá la conexión a internet y probá de nuevo.")
+                return None
         if not credentials:
             if not os.path.exists(CLIENT_SECRETS_FILE):
                 logging.error(f"'{CLIENT_SECRETS_FILE}' not found. Please download it from Google Cloud Console.")
-                raise FileNotFoundError(f"'{CLIENT_SECRETS_FILE}' not found.")
+                _set_auth_problem('config', f"Falta el archivo '{CLIENT_SECRETS_FILE}' en la carpeta de la app. Sin él no se puede autorizar.")
+                if interactive:
+                    raise FileNotFoundError(f"'{CLIENT_SECRETS_FILE}' not found.")
+                return None
+            if not interactive:
+                _set_auth_problem('auth', missing_reason)
+                return None
             try:
                 flow = InstalledAppFlow.from_client_secrets_file(CLIENT_SECRETS_FILE, SCOPES)
                 credentials = flow.run_local_server(port=0)
                 logging.info("Authentication successful.")
-                try:
-                    with open(TOKEN_PICKLE_FILE, 'wb') as token:
-                        pickle.dump(credentials, token)
-                    logging.info(f"Credentials saved to {TOKEN_PICKLE_FILE}")
-                except Exception as e:
-                    logging.error(f"Error saving token file: {e}")
+                _save_credentials(credentials)
             except Exception as e:
                 logging.error(f"Authentication flow failed: {e}")
+                _set_auth_problem('auth', f"Falló la autorización: {e}")
                 return None
 
     try:
         clear_last_api_error()
         youtube_service = build(API_SERVICE_NAME, API_VERSION, credentials=credentials)
+        _auth_problem = None
         return youtube_service
     except HttpError as e:
         logging.error(f'An HTTP error {e.resp.status} occurred building service: {e.content}')
         if e.resp.status in [401, 403] and os.path.exists(TOKEN_PICKLE_FILE):
             logging.warning("Received auth error, removing potentially invalid token file.")
             os.remove(TOKEN_PICKLE_FILE)
+            _set_auth_problem('auth', "Google rechazó el permiso guardado. Hay que volver a autorizar.")
+        else:
+            _set_auth_problem('network', "No se pudo conectar con YouTube.")
         return None
     except Exception as e:
         logging.error(f"Failed to build YouTube service: {e}")
+        _set_auth_problem('network', "No se pudo conectar con YouTube.")
         return None
+
+
+def start_web_authorization(redirect_uri):
+    """Arranca la autorización desde el navegador. Devuelve la URL de Google a la que hay que ir."""
+    if not os.path.exists(CLIENT_SECRETS_FILE):
+        raise FileNotFoundError(f"'{CLIENT_SECRETS_FILE}' not found.")
+    flow = Flow.from_client_secrets_file(CLIENT_SECRETS_FILE, scopes=SCOPES, redirect_uri=redirect_uri)
+    # offline + consent: Google entrega un refresh token nuevo para no tener que repetir esto
+    authorization_url, state = flow.authorization_url(access_type='offline', prompt='consent')
+    if len(_pending_web_flows) > 20:
+        _pending_web_flows.clear()
+    _pending_web_flows[state] = flow
+    return authorization_url
+
+
+def finish_web_authorization(state, code):
+    """Cambia el código que devolvió Google por credenciales y las guarda en token.pickle."""
+    global _auth_problem
+    flow = _pending_web_flows.pop(state, None)
+    if flow is None:
+        raise ValueError("La autorización no corresponde a un pedido de esta app o ya se usó. Probá de nuevo.")
+    flow.fetch_token(code=code)
+    _save_credentials(flow.credentials)
+    _auth_problem = None
+    logging.info("Web authorization completed.")
 
 
 def get_all_subscriptions(youtube_service):

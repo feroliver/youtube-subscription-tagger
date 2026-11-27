@@ -1,7 +1,7 @@
 import logging
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
-from flask import Flask, render_template, request, jsonify
+from flask import Flask, render_template, request, jsonify, redirect, url_for
 import database as db
 import youtube_api as yt
 import os
@@ -46,9 +46,18 @@ def inject_version():
     return {"version": __version__, "release_date": __release_date__}
 
 
-def check_authentication():
-    """Checks if the user appears to be authenticated (token exists)."""
-    return os.path.exists(yt.TOKEN_PICKLE_FILE)
+AUTH_NEEDED_MESSAGE = "Hay que autorizar la app con Google. Recargá la página principal y apretá «Autorizar con Google»."
+
+
+def render_auth_required():
+    """Página que explica por qué no hay conexión con Google y ofrece autorizar de nuevo."""
+    problem = yt.get_auth_problem() or {"kind": "auth", "message": "No hay una autorización válida con Google."}
+    status = 503 if problem.get("kind") == "network" else 401
+    return render_template(
+        'autorizar.html',
+        problem=problem,
+        callback_error=request.args.get('error_message')
+    ), status
 
 
 def group_videos_by_channel(videos):
@@ -64,23 +73,11 @@ def group_videos_by_channel(videos):
 @app.route('/')
 def index():
     """Main page: Displays channels and filters."""
-    user_channel_title = None
-    service = None
+    service = yt.get_authenticated_service()
+    if not service:
+        return render_auth_required()
 
-    if not check_authentication():
-        logging.info("No token file found, attempting authentication...")
-        service = yt.get_authenticated_service()
-        if not service:
-            return "Authentication required or failed. Please ensure you have 'client_secrets.json', necessary permissions, and run the app again to authorize.", 401
-        logging.info("Authentication successful, proceeding.")
-    else:
-        service = yt.get_authenticated_service()
-        if not service:
-            logging.warning("Token found but failed to build service. Authentication might be needed.")
-            return "Error connecting to YouTube service. Please try deleting token.pickle and restarting.", 500
-
-    if service:
-        user_channel_title = yt.get_my_channel_info(service)
+    user_channel_title = yt.get_my_channel_info(service)
 
     channels = db.get_all_channels()
     unique_tags = db.get_unique_tags(channels)
@@ -123,6 +120,32 @@ def index():
     )
 
 
+@app.route('/autorizar')
+def start_authorization():
+    """Manda al navegador a Google para dar (o renovar) el permiso de lectura."""
+    try:
+        google_url = yt.start_web_authorization(url_for('oauth_callback', _external=True))
+    except FileNotFoundError:
+        return render_auth_required()
+    return redirect(google_url)
+
+
+@app.route('/oauth2callback')
+def oauth_callback():
+    """Google vuelve acá después de que el usuario acepta (o cancela) el permiso."""
+    if request.args.get('error'):
+        message = "Cancelaste la autorización en Google." if request.args['error'] == 'access_denied' \
+            else f"Google devolvió un error: {request.args['error']}"
+        return redirect(url_for('index', error_message=message))
+
+    try:
+        yt.finish_web_authorization(request.args.get('state'), request.args.get('code'))
+    except Exception as error:  # noqa: BLE001 - se muestra en la página
+        logging.exception("Falló la autorización desde la web")
+        return redirect(url_for('index', error_message=f"No se pudo completar la autorización: {error}"))
+    return redirect(url_for('index'))
+
+
 @app.route('/tags')
 def edit_tags():
     """Dedicated page for editing tag colors."""
@@ -136,12 +159,24 @@ def edit_tags():
     )
 
 
+@app.route('/ayuda')
+def help_page():
+    """Instrucciones de uso de la aplicación."""
+    return render_template(
+        'ayuda.html',
+        news_tag=NEWS_TAG,
+        news_window_hours=NEWS_WINDOW_HOURS,
+        month_options=[3, 6, 12, 24],
+        default_months=ACTIVITY_MONTHS_DEFAULT
+    )
+
+
 def _survey_channel_activity(channel_ids_titles):
     """Consulta YouTube y guarda la fecha del último video de cada canal."""
     checked_at = yt.utc_now_iso()
     service = yt.get_authenticated_service()
     if not service:
-        raise yt.YouTubeApiError("No se pudo conectar con YouTube (autenticación).")
+        raise yt.YouTubeApiError(AUTH_NEEDED_MESSAGE)
 
     playlists = yt.get_uploads_playlist_ids(service, [cid for cid, _ in channel_ids_titles])
 
@@ -314,7 +349,7 @@ def favorites_new_videos():
 
     service = yt.get_authenticated_service()
     if not service:
-        return "Authentication required or failed for video fetch.", 401
+        return render_auth_required()
 
     favorite_channels = db.get_favorite_channels(min_rating=4)
     last_check = db.get_last_favorites_check()
@@ -409,7 +444,7 @@ def fetch_news_videos(force=False):
 
     service = yt.get_authenticated_service()
     if not service:
-        return [], len(news_channels), "No se pudo conectar con YouTube (autenticación)."
+        return [], len(news_channels), AUTH_NEEDED_MESSAGE
 
     videos = []
     for channel in news_channels:
@@ -483,7 +518,7 @@ def refresh_from_youtube():
     logging.info("Attempting to refresh subscriptions from YouTube API...")
     service = yt.get_authenticated_service()
     if not service:
-        return jsonify({"success": False, "message": "Authentication failed or required."}), 401
+        return jsonify({"success": False, "message": AUTH_NEEDED_MESSAGE}), 401
 
     yt_subscriptions = yt.get_all_subscriptions(service)
     if yt_subscriptions is None:

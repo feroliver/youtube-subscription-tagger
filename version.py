@@ -1,2 +1,2 @@
-__version__ = "0.2.3"
-__release_date__ = "2026-09-20"
+__version__ = "0.2.4"
+__release_date__ = "2026-11-27"

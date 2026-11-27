@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>YTT — Ayuda</title>
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
+    <script>
+        (function () {
+            try {
+                var stored = localStorage.getItem('theme');
+                var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+                document.documentElement.setAttribute('data-theme', stored || (prefersDark ? 'dark' : 'light'));
+            } catch (e) {
+                document.documentElement.setAttribute('data-theme', 'light');
+            }
+        })();
+    </script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <header>
+        <div class="header-title">
+            <h1>Instrucciones de uso</h1>
+            <span class="version-badge">v{{ version }} · {{ release_date }}</span>
+        </div>
+        <a href="{{ url_for('index') }}" class="favorites-link-button">← Volver</a>
+        <button id="theme-toggle" type="button" aria-label="Cambiar tema claro/oscuro" title="Cambiar tema">
+            <svg class="theme-icon-moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.598 1.591a.749.749 0 0 1 .785-.175 7.001 7.001 0 1 1-8.967 8.967.75.75 0 0 1 .961-.96 5.5 5.5 0 0 0 7.046-7.046.75.75 0 0 1 .175-.786Zm1.616 1.945a7 7 0 0 1-7.678 7.678 5.499 5.499 0 1 0 7.678-7.678Z"/></svg>
+            <svg class="theme-icon-sun" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm0-1.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM8 0a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0V.75A.75.75 0 0 1 8 0Zm0 13a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 8 13ZM2.343 2.343a.75.75 0 0 1 1.061 0l1.06 1.061a.75.75 0 0 1-1.06 1.06l-1.06-1.06a.75.75 0 0 1 0-1.06Zm9.193 9.193a.75.75 0 0 1 1.06 0l1.061 1.06a.75.75 0 0 1-1.06 1.061l-1.061-1.06a.75.75 0 0 1 0-1.061ZM16 8a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 16 8ZM3 8a.75.75 0 0 1-.75.75H.75a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 3 8Zm10.657-5.657a.75.75 0 0 1 0 1.061l-1.061 1.06a.75.75 0 1 1-1.06-1.06l1.06-1.06a.75.75 0 0 1 1.061 0Zm-9.193 9.193a.75.75 0 0 1 0 1.06l-1.06 1.061a.75.75 0 1 1-1.061-1.06l1.06-1.061a.75.75 0 0 1 1.061 0Z"/></svg>
+        </button>
+    </header>
+
+    <main class="help-page">
+        <nav class="help-toc" aria-label="Contenido">
+            <h2>Contenido</h2>
+            <ol>
+                <li><a href="#que-es">Qué es</a></li>
+                <li><a href="#canales">La lista de canales</a></li>
+                <li><a href="#tags">Tags</a></li>
+                <li><a href="#rating">Rating con estrellas</a></li>
+                <li><a href="#filtros">Filtros y búsqueda</a></li>
+                <li><a href="#refresh">Actualizar desde YouTube</a></li>
+                <li><a href="#taguear">Taguear pendientes</a></li>
+                <li><a href="#favoritos">Nuevos de favoritos</a></li>
+                <li><a href="#news">News</a></li>
+                <li><a href="#depuracion">Depuración</a></li>
+                <li><a href="#colores">Colores de los tags</a></li>
+                <li><a href="#cuota">Cuota de YouTube y problemas comunes</a></li>
+            </ol>
+        </nav>
+
+        <section class="help-section" id="que-es">
+            <h2>Qué es</h2>
+            <p>YouTube Subscription Tagger te ayuda a ordenar tus suscripciones de YouTube. A cada canal le podés poner <strong>tags</strong> (etiquetas) y una <strong>calificación de 1 a 5 estrellas</strong>, y después filtrar la lista con eso.</p>
+            <p>Todo lo que cargás (tags, colores y estrellas) se guarda en tu computadora, en la base local de la app. <strong>La app nunca cambia nada en tu cuenta de YouTube</strong>: solo tiene permiso de lectura. Por eso, por ejemplo, para desuscribirte de un canal tenés que hacerlo desde YouTube.</p>
+        </section>
+
+        <section class="help-section" id="canales">
+            <h2>La lista de canales</h2>
+            <p>La página principal muestra todos tus canales suscriptos, primero los de más estrellas y después en orden alfabético. Cada tarjeta tiene:</p>
+            <ul>
+                <li>El <strong>nombre del canal</strong>: al hacerle click se abre el canal en YouTube, en una pestaña nueva.</li>
+                <li>Las <strong>estrellas</strong> de calificación.</li>
+                <li>Los <strong>tags</strong> que tiene asignados.</li>
+                <li>Un <strong>campo para editar los tags</strong>.</li>
+            </ul>
+            <p>Arriba de la lista, a la derecha del buscador, podés elegir entre <strong>vista en tarjetas</strong> o <strong>vista en lista</strong>. El botón de la luna o el sol, en el encabezado, cambia entre tema claro y oscuro. Las dos preferencias se recuerdan.</p>
+            <p>En el encabezado también están los accesos a <strong>YouTube</strong> y a tu <strong>Historial</strong> de YouTube.</p>
+        </section>
+
+        <section class="help-section" id="tags">
+            <h2>Tags</h2>
+            <p>Un tag es una etiqueta libre, por ejemplo <em>música</em>, <em>cocina</em> o <em>{{ news_tag }}</em>. Un canal puede tener todos los tags que quieras.</p>
+            <ol>
+                <li>En la tarjeta del canal, escribí los tags en el campo de texto, <strong>separados por comas</strong>.</li>
+                <li>Mientras escribís, la app te sugiere tags que ya usaste. Apretá <kbd>Tab</kbd> para aceptar la sugerencia.</li>
+                <li>Apretá <kbd>Enter</kbd> o el botón <strong>Save Tags</strong> para guardar.</li>
+            </ol>
+            <p>Para sacar un tag, borralo del campo y guardá. La app elimina los espacios sobrantes y los tags repetidos, y los ordena alfabéticamente.</p>
+            <p class="help-callout">El tag <strong>{{ news_tag }}</strong> es especial: los canales que lo tienen aparecen en la vista <a href="#news">News</a>.</p>
+        </section>
+
+        <section class="help-section" id="rating">
+            <h2>Rating con estrellas</h2>
+            <p>Hacé click en una estrella para calificar el canal de 1 a 5. La <strong>✖</strong> que aparece al lado borra la calificación.</p>
+            <p>Los canales con <strong>4 o 5 estrellas son tus favoritos</strong>: son los que se revisan en <a href="#favoritos">Nuevos de favoritos</a>.</p>
+        </section>
+
+        <section class="help-section" id="filtros">
+            <h2>Filtros y búsqueda</h2>
+            <h3>Filtrar por tag</h3>
+            <p>En la columna de la izquierda está la lista de tags. Cada click en un tag cambia su estado:</p>
+            <ol>
+                <li><strong>✓ Incluir</strong>: muestra solo los canales que tienen ese tag.</li>
+                <li><strong>✕ Excluir</strong>: oculta los canales que tienen ese tag.</li>
+                <li><strong>Sin filtro</strong>: el tag deja de influir.</li>
+            </ol>
+            <p>Con <strong>click derecho</strong> vas directo a excluir.</p>
+            <ul>
+                <li>Si incluís dos o más tags, aparece el selector <strong>Y / O</strong>. Con <strong>Y</strong> se muestran los canales que tienen <em>todos</em> esos tags; con <strong>O</strong>, los que tienen <em>al menos uno</em>.</li>
+                <li><strong>No Tags</strong> funciona como un tag más: sirve para encontrar (o esconder) los canales sin ningún tag.</li>
+                <li><strong>Limpiar</strong> o <strong>Show All</strong> sacan todos los filtros de tags.</li>
+            </ul>
+            <h3>Filtrar por rating</h3>
+            <p>Debajo de los tags podés elegir una o varias calificaciones (1★ a 5★, o <strong>—</strong> para los canales sin calificar). <strong>Todas</strong> quita el filtro.</p>
+            <h3>Buscar</h3>
+            <p>El buscador de arriba de la lista filtra mientras escribís. Busca tanto en el nombre del canal como en sus tags.</p>
+            <p>Los filtros de tags, de rating y la búsqueda se combinan entre sí. El número junto a <strong>Channels</strong> indica cuántos canales quedan visibles.</p>
+        </section>
+
+        <section class="help-section" id="refresh">
+            <h2>Actualizar desde YouTube</h2>
+            <p>El botón <strong>Refresh from YouTube</strong> vuelve a leer tus suscripciones:</p>
+            <ul>
+                <li>Agrega los canales a los que te suscribiste desde la última vez.</li>
+                <li>Actualiza el nombre y la imagen de los que ya estaban.</li>
+                <li><strong>Quita los canales de los que te desuscribiste.</strong></li>
+            </ul>
+            <p class="help-callout">Cuando un canal se quita, se pierden también sus tags y su calificación. Si te volvés a suscribir más adelante, aparece como nuevo y sin datos.</p>
+            <p>Después de actualizar, si hubo altas, aparece arriba de la lista el panel <strong>Canales nuevos</strong>. Al hacer click en un canal del panel, la lista se desplaza hasta su tarjeta. <strong>Ver solo nuevos</strong> filtra la lista para mostrar únicamente esos canales. Los que ya tienen tags o estrellas se marcan con ✓.</p>
+        </section>
+
+        <section class="help-section" id="taguear">
+            <h2>Taguear pendientes</h2>
+            <p>Desde <strong>Taguear pendientes</strong>, en la columna izquierda, recorrés de a uno los canales que todavía no tienen ningún tag. El número al lado indica cuántos quedan.</p>
+            <ul>
+                <li>Escribí tags y apretá <kbd>Enter</kbd> o <kbd>,</kbd> para agregarlos, o hacé click en <strong>Tus tags más usados</strong>.</li>
+                <li>Con el campo vacío, <kbd>Enter</kbd> guarda y pasa al siguiente canal. También podés usar el botón <strong>Guardar y siguiente</strong>.</li>
+                <li><strong>Saltar</strong> pasa al siguiente sin guardar. Las flechas <kbd>←</kbd> <kbd>→</kbd> recorren los canales sin guardar (cuando no estás escribiendo en el campo).</li>
+                <li>Las estrellas se guardan apenas hacés click.</li>
+            </ul>
+        </section>
+
+        <section class="help-section" id="favoritos">
+            <h2>Nuevos de favoritos</h2>
+            <p>Muestra los videos que publicaron tus canales de <strong>4 y 5 estrellas</strong> desde la última vez que entraste a esta página. El número del botón es la cantidad de videos que encontró la vez anterior.</p>
+            <p class="help-callout">Cada visita toma como punto de partida el momento de la visita anterior. Si recargás la página, solo vas a ver lo que se publicó en el medio.</p>
+            <p>Los botones de arriba ordenan y agrupan los resultados: por <strong>canal</strong>, por <strong>fecha</strong> (de más nuevo a más viejo o al revés), o solo los de los <strong>últimos 7</strong> o <strong>30 días</strong>.</p>
+            <p>Si YouTube no responde (por ejemplo, porque se agotó la cuota), se muestra el último resultado guardado con un aviso.</p>
+        </section>
+
+        <section class="help-section" id="news">
+            <h2>News</h2>
+            <p>Muestra los videos de las <strong>últimas {{ news_window_hours }} horas</strong> de los canales que tienen el tag <strong>{{ news_tag }}</strong>, agrupados por canal y del más nuevo al más viejo.</p>
+            <p>El número del botón <strong>News</strong> se calcula al abrir la página principal. Para no gastar cuota de más, ese conteo se reutiliza durante unos minutos; al entrar a la vista News siempre se consulta de nuevo.</p>
+        </section>
+
+        <section class="help-section" id="depuracion">
+            <h2>Depuración</h2>
+            <p>Sirve para encontrar canales que <strong>dejaron de publicar</strong> y decidir si seguir suscripto.</p>
+            <ol>
+                <li>Apretá <strong>Relevar ahora</strong>. La app consulta en YouTube la fecha del último video de cada canal. Corre en segundo plano y muestra una barra de progreso; podés seguir usando la app mientras tanto.</li>
+                <li><strong>Solo los que faltan</strong> releva únicamente los canales que nunca se consultaron, por ejemplo los que se agregaron después del último relevamiento.</li>
+                <li>Elegí el período: {% for option in month_options %}<strong>{{ option }}</strong>{% if not loop.last %}{% if loop.revindex == 2 %} o {% else %}, {% endif %}{% endif %}{% endfor %} meses sin publicar (por defecto, {{ default_months }}).</li>
+            </ol>
+            <p>Se listan los canales que no publican hace más tiempo que ese período, y aparte los que no tienen ningún video público. En la misma tabla podés cambiar las estrellas y editar los tags: hacé click en la celda de tags, escribí y apretá <kbd>Enter</kbd> para guardar o <kbd>Esc</kbd> para cancelar.</p>
+            <p>Las fechas quedan guardadas, así que no hace falta relevar cada vez que entrás.</p>
+        </section>
+
+        <section class="help-section" id="colores">
+            <h2>Colores de los tags</h2>
+            <p>En <strong>Editar tags</strong>, en la columna izquierda de la página principal, hacé click en un tag para elegir su color en la paleta. <strong>Reset</strong> vuelve al gris por defecto. El color se aplica al tag en toda la app.</p>
+        </section>
+
+        <section class="help-section" id="cuota">
+            <h2>Cuota de YouTube y problemas comunes</h2>
+            <h3>Cuota diaria</h3>
+            <p>YouTube permite unas <strong>10.000 consultas por día</strong> a la app. El uso normal casi no gasta, pero un relevamiento completo en <strong>Depuración</strong> usa más o menos una consulta por canal. Si se agota, la app avisa y dice a qué hora se renueva (medianoche, hora del Pacífico).</p>
+            <h3>La app pide autorizar con Google</h3>
+            <p>Pasa cuando el permiso que le diste a la app en Google venció o se revocó. La app lo detecta sola y muestra una página con el botón <strong>Autorizar con Google</strong>:</p>
+            <ol>
+                <li>Apretá el botón y elegí tu cuenta.</li>
+                <li>Si Google muestra <em>"Google no verificó esta app"</em>, entrá en <strong>Configuración avanzada</strong> y después en <strong>Ir a … (no seguro)</strong>. Es tu propia app, así que es seguro continuar.</li>
+                <li>Aceptá el permiso de solo lectura. Google te devuelve a la app, que vuelve a funcionar.</li>
+            </ol>
+            <p>Si en cambio dice <strong>No hay conexión con Google</strong>, el problema es la conexión a internet y no hace falta autorizar de nuevo: apretá <strong>Reintentar</strong>.</p>
+            <h3>No aparecen canales</h3>
+            <p>Apretá <strong>Refresh from YouTube</strong>. La primera vez que se usa la app, la lista se carga sola.</p>
+        </section>
+    </main>
+
+    <script src="{{ url_for('static', filename='theme.js') }}"></script>
+</body>
+</html>
