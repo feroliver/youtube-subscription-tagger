@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
-{% set active_page = 'favoritos' if mode == 'favorites' else 'news' %}
-{% block title %}{{ 'Favoritos' if mode == 'favorites' else 'News' }}{% endblock %}
+{% set active_page = {'favorites': 'favoritos', 'news': 'news', 'tags': 'videos'}[mode] %}
+{% block title %}{{ {'favorites': 'Favoritos', 'news': 'News', 'tags': 'Por tag'}[mode] }}{% endblock %}
 
 {% block body %}
 <main class="page favorites-page">
@@ -9,17 +9,34 @@
             <h1>{{ page_title }}</h1>
             <p class="page-subtitle" id="videos-summary" aria-live="polite"></p>
         </div>
-        {% if mode == 'favorites' %}
         <div class="page-actions">
+            {% if mode == 'favorites' %}
             <label class="checkbox-control"><input type="checkbox" id="show-seen-toggle"> Mostrar vistos</label>
             <button type="button" class="btn" id="mark-all-seen-button">Marcar todo como visto</button>
+            {% endif %}
+            <button type="button" class="btn btn-primary" id="play-all-button" title="Abrir en YouTube una lista con los videos que se ven acá (atajo: p)" disabled>▶ Reproducir todo</button>
         </div>
-        {% endif %}
     </div>
 
-    {% if mode == 'favorites' %}
-    <p class="update-status" id="update-status" role="status" hidden></p>
+    {% if mode == 'tags' %}
+    <section class="panel tag-picker" aria-label="Elegir tags">
+        <div class="tag-picker-chips" id="tag-picker">
+            {% for tag, count in tags %}
+            <button type="button" class="tag-filter{{ ' selected' if tag in selected_tags }}" data-tag="{{ tag }}" style="background-color: {{ tag_colors.get(tag, DEFAULT_TAG_COLOR) }}; border-color: {{ tag_colors.get(tag, DEFAULT_TAG_COLOR) }};" title="{{ count }} canales">{{ tag }}</button>
+            {% endfor %}
+        </div>
+        <div class="tag-picker-row">
+            <div class="segmented" role="group" aria-label="Período" id="days-picker">
+                {% for option in day_options %}
+                <button type="button" class="segmented-option{{ ' active' if option == days }}" data-days="{{ option }}">{{ option }} días</button>
+                {% endfor %}
+            </div>
+            <span class="hint" id="tag-picker-info"></span>
+        </div>
+    </section>
     {% endif %}
+
+    <p class="update-status" id="update-status" role="status" hidden></p>
     {% if warning_message %}
     <p class="notice notice-error" role="alert">{{ warning_message }}</p>
     {% endif %}
@@ -27,16 +44,35 @@
     <p class="hint">Videos de los últimos {{ window_days }} días de tus canales con 4 y 5 estrellas. Al abrir un video queda marcado como visto; también podés marcarlos a mano.</p>
     {% endif %}
 
-    <section class="favorites-view-controls" aria-label="Agrupar y ordenar">
+    <section class="favorites-view-controls" aria-label="Agrupar, ordenar y filtrar">
         <button type="button" class="favorites-view-button active" data-view="channel">Por canal</button>
         <button type="button" class="favorites-view-button" data-view="date_desc">Más recientes</button>
         <button type="button" class="favorites-view-button" data-view="date_asc">Más antiguos</button>
         {% if mode == 'favorites' %}
         <button type="button" class="favorites-view-button" data-view="last_7_days">Últimos 7 días</button>
         {% endif %}
+        <label class="sort-control duration-control">
+            <span>Duración</span>
+            <select id="duration-filter" aria-label="Filtrar por duración">
+                <option value="todas">Todas</option>
+                <option value="sin-cortos">Sin cortos ni Shorts (3 min o más)</option>
+                <option value="largos">Largos (más de 20 min)</option>
+            </select>
+        </label>
     </section>
 
+    <p class="notice notice-success playlist-followup" id="playlist-followup" hidden>
+        <span id="playlist-followup-text"></span>
+        <button type="button" class="btn btn-small" id="playlist-mark-seen">Marcar como vistos</button>
+        <button type="button" class="btn btn-small" id="playlist-dismiss">No</button>
+    </p>
+
     <div id="favorites-results" data-empty-message="{{ empty_message }}"></div>
+
+    <p class="hint shortcuts-hint">
+        Atajos: <kbd>j</kbd> / <kbd>k</kbd> siguiente / anterior · <kbd>o</kbd> o <kbd>Enter</kbd> abrir
+        {% if mode == 'favorites' %}· <kbd>v</kbd> marcar visto {% endif %}· <kbd>p</kbd> reproducir todo
+    </p>
 </main>
 {% endblock %}
 

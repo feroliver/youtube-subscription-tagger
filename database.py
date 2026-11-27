@@ -131,12 +131,20 @@ def init_db():
                 ('added_at', "ALTER TABLE channels ADD COLUMN added_at TEXT"),
                 # Cuándo te desuscribiste: el canal se archiva con sus tags y rating en vez de borrarse
                 ('archived_at', "ALTER TABLE channels ADD COLUMN archived_at TEXT"),
+                # Nota libre del usuario sobre el canal
+                ('notes', "ALTER TABLE channels ADD COLUMN notes TEXT"),
+                # Descripción del canal en YouTube (para sugerir tags) y cuándo se leyó
+                ('about_text', "ALTER TABLE channels ADD COLUMN about_text TEXT"),
+                ('about_country', "ALTER TABLE channels ADD COLUMN about_country TEXT"),
+                ('about_language', "ALTER TABLE channels ADD COLUMN about_language TEXT"),
+                ('about_fetched_at', "ALTER TABLE channels ADD COLUMN about_fetched_at TEXT"),
             ):
                 _ensure_column(cursor, 'channels', column, ddl)
 
             for column, ddl in (
                 ('duration_text', "ALTER TABLE favorite_video_cache ADD COLUMN duration_text TEXT"),
                 ('seen', "ALTER TABLE favorite_video_cache ADD COLUMN seen INTEGER NOT NULL DEFAULT 0"),
+                ('duration_seconds', "ALTER TABLE favorite_video_cache ADD COLUMN duration_seconds INTEGER"),
             ):
                 _ensure_column(cursor, 'favorite_video_cache', column, ddl)
 
@@ -180,7 +188,7 @@ def update_channel_tags(channel_id, tags_list):
         return False
 
 
-CHANNEL_COLUMNS = "channel_id, title, thumbnail_url, tags, rating, last_video_at, last_checked_at, added_at"
+CHANNEL_COLUMNS = "channel_id, title, thumbnail_url, tags, rating, last_video_at, last_checked_at, added_at, notes"
 
 
 def get_all_channels():
@@ -402,6 +410,77 @@ def update_channel_rating(channel_id, rating):
         return False
 
 
+def set_channel_note(channel_id, note):
+    """Guarda la nota de un canal ('' o None la borra). Devuelve True si el canal existe."""
+    note = (note or '').strip() or None
+    try:
+        with _connect(f"saving note for channel {channel_id}") as conn:
+            return conn.execute('UPDATE channels SET notes = ? WHERE channel_id = ?', (note, channel_id)).rowcount > 0
+    except sqlite3.Error:
+        return False
+
+
+def get_channel_ids_missing_about():
+    """Canales activos cuya descripción de YouTube todavía no se leyó."""
+    try:
+        with _connect("fetching channels without description") as conn:
+            return [row['channel_id'] for row in conn.execute(
+                f'SELECT channel_id FROM channels WHERE {ACTIVE} AND about_fetched_at IS NULL'
+            )]
+    except sqlite3.Error:
+        return []
+
+
+def set_channels_about(about_by_id, fetched_at=None):
+    """Guarda {channel_id: {description, keywords, country, language}} leído de YouTube."""
+    fetched_at = fetched_at or _now_iso()
+    rows = [
+        (
+            f"{info.get('keywords', '')}\n{info.get('description', '')}".strip(),
+            (info.get('country') or '').upper() or None,
+            (info.get('language') or '').lower() or None,
+            fetched_at,
+            channel_id,
+        )
+        for channel_id, info in about_by_id.items()
+    ]
+    try:
+        with _connect("saving channel descriptions") as conn:
+            conn.executemany(
+                "UPDATE channels SET about_text = ?, about_country = ?, about_language = ?, about_fetched_at = ? "
+                "WHERE channel_id = ?",
+                rows
+            )
+    except sqlite3.Error:
+        pass
+
+
+def mark_about_fetched(channel_ids, fetched_at=None):
+    """Marca como leídos canales que YouTube no devolvió (borrados o privados), para no pedirlos de nuevo."""
+    fetched_at = fetched_at or _now_iso()
+    try:
+        with _connect("marking descriptions as fetched") as conn:
+            conn.executemany(
+                "UPDATE channels SET about_fetched_at = ? WHERE channel_id = ? AND about_fetched_at IS NULL",
+                [(fetched_at, channel_id) for channel_id in channel_ids]
+            )
+    except sqlite3.Error:
+        pass
+
+
+def get_channels_for_suggestions():
+    """Canales activos con lo necesario para sugerir tags: nombre, tags y descripción."""
+    try:
+        with _connect("fetching channels for suggestions") as conn:
+            rows = conn.execute(
+                "SELECT channel_id, title, tags, about_text, about_country, about_language "
+                f"FROM channels WHERE {ACTIVE}"
+            ).fetchall()
+        return [_row_to_channel(row) for row in rows]
+    except sqlite3.Error:
+        return []
+
+
 def get_uploads_playlist_map(channel_ids):
     """{channel_id: uploads_playlist_id} de los canales que ya lo tienen guardado."""
     channel_ids = list(channel_ids)
@@ -552,10 +631,11 @@ def export_data():
                 "title": row['title'],
                 "tags": _parse_tags(row['tags']),
                 "rating": row['rating'],
+                "notes": row['notes'],
                 "archived": row['archived_at'] is not None,
             }
             for row in conn.execute(
-                'SELECT channel_id, title, tags, rating, archived_at FROM channels ORDER BY title COLLATE NOCASE'
+                'SELECT channel_id, title, tags, rating, notes, archived_at FROM channels ORDER BY title COLLATE NOCASE'
             )
         ]
         colors = {row['tag']: row['color'] for row in conn.execute('SELECT tag, color FROM tag_colors ORDER BY tag')}
@@ -595,6 +675,10 @@ def import_data(data):
                 'UPDATE channels SET tags = ?, rating = ? WHERE channel_id = ?',
                 (json.dumps(tags), rating, item['channel_id'])
             )
+            # Los respaldos anteriores a la 0.4.0 no tienen notas: así no se borran las actuales
+            if 'notes' in item:
+                note = str(item['notes']).strip() if item['notes'] else ''
+                conn.execute('UPDATE channels SET notes = ? WHERE channel_id = ?', (note or None, item['channel_id']))
             updated += 1
         for tag, color in (data.get('tag_colors') or {}).items():
             if isinstance(tag, str) and isinstance(color, str) and color.startswith('#') and len(color) in (4, 7):
@@ -638,7 +722,8 @@ def set_last_favorites_check(timestamp_iso):
 
 # --- Videos de favoritos ---------------------------------------------------
 
-VIDEO_COLUMNS = "video_id, channel_id, channel_title, title, published_at, thumbnail_url, video_url, duration_text, seen"
+VIDEO_COLUMNS = ("video_id, channel_id, channel_title, title, published_at, thumbnail_url, video_url, "
+                 "duration_text, duration_seconds, seen")
 
 
 def add_favorite_videos(videos):
@@ -649,12 +734,14 @@ def add_favorite_videos(videos):
         with _connect("adding favorite videos") as conn:
             conn.executemany('''
                 INSERT OR IGNORE INTO favorite_video_cache (
-                    video_id, channel_id, channel_title, title, published_at, thumbnail_url, video_url, duration_text, seen
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
+                    video_id, channel_id, channel_title, title, published_at, thumbnail_url, video_url,
+                    duration_text, duration_seconds, seen
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
             ''', [
                 (
                     video.get('video_id'), video.get('channel_id'), video.get('channel_title'), video.get('title'),
-                    video.get('published_at'), video.get('thumbnail_url'), video.get('video_url'), video.get('duration_text')
+                    video.get('published_at'), video.get('thumbnail_url'), video.get('video_url'),
+                    video.get('duration_text'), video.get('duration_seconds')
                 )
                 for video in videos if video.get('video_id') and video.get('published_at')
             ])
@@ -721,6 +808,21 @@ def mark_all_videos_seen():
             return conn.execute('UPDATE favorite_video_cache SET seen = 1 WHERE seen = 0').rowcount
     except sqlite3.Error:
         return 0
+
+
+# --- Estadísticas ----------------------------------------------------------
+
+def get_stats_data():
+    """Datos crudos para la página de estadísticas (canales activos, archivados y videos de favoritos)."""
+    with _connect("reading stats data") as conn:
+        channels = [_row_to_channel(row) for row in conn.execute(
+            f'SELECT tags, rating, last_video_at, last_checked_at, added_at FROM channels WHERE {ACTIVE}'
+        )]
+        archived = conn.execute('SELECT COUNT(1) FROM channels WHERE archived_at IS NOT NULL').fetchone()[0]
+        videos = [dict(row) for row in conn.execute(
+            'SELECT channel_id, channel_title, published_at, duration_seconds, seen FROM favorite_video_cache'
+        )]
+    return {"channels": channels, "archived": archived, "videos": videos}
 
 
 # Initialize the database when this module is imported

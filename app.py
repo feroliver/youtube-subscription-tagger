@@ -6,11 +6,12 @@ import threading
 import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
+from datetime import datetime, timezone
 
-from flask import Flask, Response, render_template, request, jsonify, redirect, url_for
+from flask import Flask, Response, render_template, request, jsonify, redirect, session, url_for
 
 import database as db
+import suggestions
 import youtube_api as yt
 from version import __version__, __release_date__
 
@@ -102,11 +103,7 @@ def render_auth_required():
     """Página que explica por qué no hay conexión con Google y ofrece autorizar de nuevo."""
     problem = yt.get_auth_problem() or {"kind": "auth", "message": "No hay una autorización válida con Google."}
     status = 503 if problem.get("kind") == "network" else 401
-    return render_template(
-        'autorizar.html',
-        problem=problem,
-        callback_error=request.args.get('error_message')
-    ), status
+    return render_template('autorizar.html', problem=problem), status
 
 
 def _get_my_channel_title(service):
@@ -237,9 +234,15 @@ def index():
     )
 
 
+def _safe_next(target):
+    """Solo se vuelve a direcciones de esta misma app (evita redirigir a otro sitio)."""
+    return target if target and target.startswith('/') and not target.startswith('//') else url_for('index')
+
+
 @app.route('/autorizar')
 def start_authorization():
-    """Manda al navegador a Google para dar (o renovar) el permiso de lectura."""
+    """Manda al navegador a Google para dar (o renovar) el permiso. Con ?next= se vuelve a esa página."""
+    session['after_auth'] = _safe_next(request.args.get('next'))
     try:
         google_url = yt.start_web_authorization(url_for('oauth_callback', _external=True))
     except FileNotFoundError:
@@ -250,17 +253,23 @@ def start_authorization():
 @app.route('/oauth2callback')
 def oauth_callback():
     """Google vuelve acá después de que el usuario acepta (o cancela) el permiso."""
+    destination = _safe_next(session.pop('after_auth', None))
     if request.args.get('error'):
         message = "Cancelaste la autorización en Google." if request.args['error'] == 'access_denied' \
             else f"Google devolvió un error: {request.args['error']}"
-        return redirect(url_for('index', error_message=message))
+        return redirect(_with_message(destination, error_message=message))
 
     try:
         yt.finish_web_authorization(request.args.get('state'), request.args.get('code'))
     except Exception as error:  # noqa: BLE001 - se muestra en la página
         logging.exception("Falló la autorización desde la web")
-        return redirect(url_for('index', error_message=f"No se pudo completar la autorización: {error}"))
-    return redirect(url_for('index'))
+        return redirect(_with_message(destination, error_message=f"No se pudo completar la autorización: {error}"))
+    return redirect(destination)
+
+
+def _with_message(path, **params):
+    separator = '&' if '?' in path else '?'
+    return path + separator + urllib.parse.urlencode(params)
 
 
 @app.route('/tags')
@@ -431,6 +440,7 @@ def cleanup_page():
         tag_colors=db.get_tag_colors(),
         unique_tags=db.get_unique_tags(),
         last_survey=db.get_last_activity_survey(),
+        can_unsubscribe=yt.can_manage_subscriptions(),
         survey_state=state,
         now_iso=yt.utc_now_iso()
     )
@@ -766,6 +776,238 @@ def update_rating(channel_id):
     if not db.update_channel_rating(channel_id, rating_value):
         return jsonify({"success": False, "message": "No se pudo guardar el rating."}), 500
     return jsonify({"success": True, "channel_id": channel_id, "rating": rating_value})
+
+
+@app.route('/api/notas/<channel_id>', methods=['POST'])
+def update_note(channel_id):
+    data = request.get_json(silent=True) or {}
+    note = str(data.get('nota') or '')[:2000]
+    if not db.set_channel_note(channel_id, note):
+        return jsonify({"success": False, "message": "No se encontró el canal."}), 404
+    return jsonify({"success": True, "channel_id": channel_id, "nota": note.strip()})
+
+
+# --- Sugerencias de tags ---------------------------------------------------
+
+@app.route('/api/canales/descripciones', methods=['POST'])
+def fetch_channel_descriptions():
+    """Lee de YouTube la descripción de los canales que todavía no la tienen (1 unidad cada 50 canales)."""
+    missing = db.get_channel_ids_missing_about()
+    if not missing:
+        return jsonify({"success": True, "fetched": 0})
+    service = yt.get_authenticated_service()
+    if not service:
+        return jsonify({"success": False, "message": AUTH_NEEDED_MESSAGE}), 401
+    try:
+        about = yt.get_channels_about(service, missing)
+    except yt.YouTubeApiError as error:
+        return jsonify({"success": False, "message": str(error)}), 502
+    db.set_channels_about(about)
+    db.mark_about_fetched(set(missing) - set(about))
+    return jsonify({"success": True, "fetched": len(about)})
+
+
+@app.route('/api/sugerencias')
+def tag_suggestions():
+    """Tags sugeridos para los canales sin tags, con un extracto de la descripción de cada uno."""
+    channels = db.get_channels_for_suggestions()
+    proposals = suggestions.suggest_tags(channels)
+    about = {
+        channel['channel_id']: (channel.get('about_text') or '').strip()[:400]
+        for channel in channels if not channel.get('tags')
+    }
+    return jsonify({"success": True, "suggestions": proposals, "about": about})
+
+
+# --- Videos por tag --------------------------------------------------------
+
+TAG_VIDEO_DAY_OPTIONS = [2, 7, 30]
+TAG_VIDEOS_CACHE_TTL_SECONDS = 5 * 60
+_tag_videos_cache = {}
+_tag_videos_lock = threading.Lock()
+
+
+def _channels_with_any_tag(tags):
+    wanted = set(tags)
+    return [channel for channel in db.get_all_channels() if wanted & set(channel.get('tags', []))]
+
+
+@app.route('/videos')
+def tag_videos_page():
+    """Videos recientes de los canales con los tags elegidos. Los busca el navegador con /api/videos."""
+    tag_counts = db.get_tag_usage_counts()
+    selected = [tag for tag in request.args.get('tags', '').split(',') if tag in tag_counts]
+    try:
+        days = int(request.args.get('dias', 7))
+    except ValueError:
+        days = 7
+    if days not in TAG_VIDEO_DAY_OPTIONS:
+        days = 7
+    return render_template(
+        'favorites_new.html',
+        mode='tags',
+        page_title='Videos por tag',
+        videos=[],
+        channel_count=len(_channels_with_any_tag(selected)) if selected else 0,
+        warning_message=None,
+        empty_message='Elegí uno o más tags para ver los videos recientes de esos canales.',
+        tags=sorted(tag_counts.items(), key=lambda item: item[0].lower()),
+        tag_colors=db.get_tag_colors(),
+        selected_tags=selected,
+        days=days,
+        day_options=TAG_VIDEO_DAY_OPTIONS
+    )
+
+
+@app.route('/api/videos')
+def tag_videos_api():
+    tags = sorted({tag for tag in request.args.get('tags', '').split(',') if tag})
+    try:
+        days = int(request.args.get('dias', 7))
+    except ValueError:
+        days = 7
+    if not tags or days not in TAG_VIDEO_DAY_OPTIONS:
+        return jsonify({"success": False, "message": "Elegí al menos un tag y un período válido."}), 400
+
+    channels = _channels_with_any_tag(tags)
+    key = (tuple(tags), days)
+    with _tag_videos_lock:
+        cached = _tag_videos_cache.get(key)
+        if cached and time.time() - cached[0] < TAG_VIDEOS_CACHE_TTL_SECONDS:
+            return jsonify({"success": True, "videos": cached[1], "channel_count": len(channels), "cached": True})
+
+    service = yt.get_authenticated_service()
+    if not service:
+        return jsonify({"success": False, "message": AUTH_NEEDED_MESSAGE}), 401
+    cutoff = yt.utc_iso_hours_ago(days * 24)
+    videos, warning = fetch_recent_videos(service, channels, cutoff, max_pages=1 if days <= 7 else 2)
+    if warning is None:
+        with _tag_videos_lock:
+            _tag_videos_cache[key] = (time.time(), videos)
+    return jsonify({
+        "success": warning is None,
+        "message": warning,
+        "videos": videos,
+        "channel_count": len(channels)
+    })
+
+
+# --- Estadísticas ----------------------------------------------------------
+
+ACTIVITY_BUCKETS = [
+    ("Último mes", 30),
+    ("1 a 6 meses", 182),
+    ("6 a 12 meses", 365),
+    ("1 a 2 años", 730),
+    ("Más de 2 años", None),
+]
+
+
+def build_stats():
+    data = db.get_stats_data()
+    channels = data["channels"]
+    now = datetime.now(timezone.utc)
+
+    def days_since(iso):
+        return (now - datetime.fromisoformat(iso.replace('Z', '+00:00'))).total_seconds() / 86400
+
+    tag_counts = {}
+    for channel in channels:
+        for tag in channel['tags']:
+            tag_counts[tag] = tag_counts.get(tag, 0) + 1
+
+    ratings = [(f"{value}★", sum(1 for c in channels if c['rating'] == value)) for value in range(5, 0, -1)]
+    ratings.append(("Sin calificar", sum(1 for c in channels if not c['rating'])))
+
+    activity = [[label, 0] for label, _ in ACTIVITY_BUCKETS]
+    never, unchecked = 0, 0
+    for channel in channels:
+        if not channel['last_checked_at']:
+            unchecked += 1
+        elif not channel['last_video_at']:
+            never += 1
+        else:
+            age = days_since(channel['last_video_at'])
+            for position, (_, limit) in enumerate(ACTIVITY_BUCKETS):
+                if limit is None or age < limit:
+                    activity[position][1] += 1
+                    break
+    activity.append(["Sin videos públicos", never])
+
+    videos = data["videos"]
+    weekly = [[f"Hace {w} semana{'s' if w != 1 else ''}" if w else "Esta semana", 0] for w in range(5)]
+    by_channel = {}
+    for video in videos:
+        weeks_ago = int(days_since(video['published_at']) // 7)
+        if 0 <= weeks_ago < len(weekly):
+            weekly[weeks_ago][1] += 1
+        by_channel[video['channel_title']] = by_channel.get(video['channel_title'], 0) + 1
+    hours = sum(video['duration_seconds'] or 0 for video in videos) / 3600
+    durations_known = [v['duration_seconds'] for v in videos if v['duration_seconds']]
+
+    return {
+        "totals": {
+            "active": len(channels),
+            "archived": data["archived"],
+            "tagged": sum(1 for c in channels if c['tags']),
+            "rated": sum(1 for c in channels if c['rating']),
+            "favorites": sum(1 for c in channels if (c['rating'] or 0) >= FAVORITES_MIN_RATING),
+            "tags": len(tag_counts),
+        },
+        "tags": sorted(tag_counts.items(), key=lambda item: (-item[1], item[0].lower())),
+        "ratings": ratings,
+        "activity": activity,
+        "activity_unchecked": unchecked,
+        "videos": {
+            "total": len(videos),
+            "seen": sum(1 for v in videos if v['seen']),
+            "hours": round(hours, 1),
+            "short": sum(1 for d in durations_known if d < 180),
+            "long": sum(1 for d in durations_known if d > 1200),
+            "weekly": list(reversed(weekly)),
+            "top_channels": sorted(by_channel.items(), key=lambda item: -item[1])[:10],
+        },
+    }
+
+
+@app.route('/estadisticas')
+def stats_page():
+    return render_template('estadisticas.html', stats=build_stats(), tag_colors=db.get_tag_colors(),
+                           window_days=FAVORITES_WINDOW_DAYS, last_survey=db.get_last_activity_survey())
+
+
+# --- Desuscribirse ---------------------------------------------------------
+
+@app.route('/api/desuscribir/<channel_id>', methods=['POST'])
+def unsubscribe_channel(channel_id):
+    """Te desuscribe del canal en YouTube y lo archiva (con sus tags y estrellas)."""
+    reauthorize = url_for('start_authorization', next=url_for('cleanup_page'))
+    if not yt.can_manage_subscriptions():
+        return jsonify({
+            "success": False,
+            "needs_permission": True,
+            "authorize_url": reauthorize,
+            "message": "Para desuscribirte desde la app hay que darle un permiso nuevo en Google."
+        }), 403
+    service = yt.get_authenticated_service()
+    if not service:
+        return jsonify({"success": False, "message": AUTH_NEEDED_MESSAGE}), 401
+    try:
+        yt.unsubscribe(service, channel_id)
+        message = "Te desuscribiste. El canal quedó archivado con sus tags y estrellas."
+    except yt.NotSubscribedError:
+        message = "Ya no estabas suscripto a este canal en YouTube. Quedó archivado."
+    except yt.PermissionNeededError:
+        return jsonify({
+            "success": False,
+            "needs_permission": True,
+            "authorize_url": reauthorize,
+            "message": "Google no aceptó el permiso guardado. Volvé a autorizar la app."
+        }), 403
+    except yt.YouTubeApiError as error:
+        return jsonify({"success": False, "message": str(error)}), 502
+    db.archive_channels([channel_id])
+    return jsonify({"success": True, "message": message})
 
 
 # --- Respaldo --------------------------------------------------------------

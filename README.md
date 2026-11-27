@@ -69,7 +69,7 @@ Sigue estos pasos para configurar y ejecutar la aplicación localmente:
     * Selecciona el tipo de aplicación **"Aplicación de escritorio"** (o "Aplicación web" si prefieres configurar URIs de redirección como `http://127.0.0.1:5000/oauth2callback`). Para este proyecto, "Aplicación de escritorio" funciona bien con el flujo `InstalledAppFlow` usado.
     * Configura la **"Pantalla de consentimiento de OAuth"**:
         * Tipo de usuario: "Externo".
-        * Añade los Scopes requeridos: Busca "YouTube Data API v3" y selecciona `.../auth/youtube.readonly`.
+        * Añade los Scopes requeridos: Busca "YouTube Data API v3" y selecciona `.../auth/youtube` (administrar tu cuenta de YouTube). Hace falta para poder desuscribirte desde la app; si preferís solo lectura, `.../auth/youtube.readonly` alcanza para todo lo demás.
         * **Añade tu dirección de correo de Google como "Usuario de prueba"** si dejas la app en modo "Pruebas".
     * Descarga el archivo JSON con tus credenciales.
     * **Renombra el archivo descargado a `client_secrets.json` y colócalo en la carpeta raíz del proyecto (`youtube-tagger/`).**

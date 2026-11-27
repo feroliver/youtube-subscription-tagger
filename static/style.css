@@ -1912,3 +1912,196 @@ body {
 
 /* El buscador ya tiene su propia ✕: se oculta la que agrega el navegador */
 .channel-search::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }
+
+.page-notice { max-width: 1052px; margin: 16px auto 0; }
+
+/* === 0.4.0: páginas de videos === */
+.video-open { position: relative; display: block; flex-shrink: 0; }
+
+.video-duration {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    padding: 0 4px;
+    border-radius: 3px;
+    background-color: rgba(0, 0, 0, 0.8);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 16px;
+}
+
+.favorites-video-meta .video-open { position: static; display: inline; }
+
+.favorites-video-item.is-current {
+    box-shadow: inset 3px 0 0 var(--color-accent-emphasis);
+    background-color: var(--color-canvas-subtle);
+    padding-left: 8px;
+}
+
+.duration-control { margin-left: auto; }
+.playlist-followup { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.playlist-followup[hidden] { display: none; }
+.shortcuts-hint { margin-top: 24px; text-align: center; }
+
+.tag-picker { padding: 16px; }
+.tag-picker-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.tag-picker-chips.filtering .tag-filter:not(.selected) { opacity: 0.4; }
+.tag-picker-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.tag-picker-row .hint { margin: 0; }
+
+.segmented {
+    display: inline-flex;
+    border: 1px solid var(--color-border-default);
+    border-radius: var(--radius);
+    overflow: hidden;
+}
+
+.segmented-option {
+    padding: 4px 12px;
+    border: none;
+    background-color: var(--color-btn-bg);
+    color: var(--color-fg-default);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.segmented-option + .segmented-option { border-left: 1px solid var(--color-border-default); }
+.segmented-option.active { background-color: var(--color-accent-emphasis); color: var(--color-fg-on-emphasis); }
+
+/* === 0.4.0: notas de canal === */
+.note-button {
+    padding: 0 6px;
+    border: 1px dashed transparent;
+    border-radius: 2em;
+    background: transparent;
+    color: var(--color-fg-subtle);
+    font-size: 12px;
+    line-height: 20px;
+    cursor: pointer;
+    opacity: 0;
+}
+
+.channel-card:hover .note-button,
+.note-button:focus-visible { opacity: 1; }
+.note-button:hover { color: var(--color-accent-fg); border-color: var(--color-accent-fg); }
+
+@media (hover: none) {
+    .note-button { opacity: 1; }
+}
+
+.channel-note {
+    margin: 6px 0 0;
+    padding: 4px 8px;
+    border-left: 2px solid var(--color-attention-fg);
+    background-color: var(--color-canvas-subtle);
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    font-style: italic;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    cursor: text;
+}
+
+.note-editor {
+    display: block;
+    width: 100%;
+    margin-top: 6px;
+    padding: 4px 8px;
+    border: 1px solid var(--color-accent-emphasis);
+    border-radius: var(--radius);
+    background-color: var(--color-canvas-default);
+    color: var(--color-fg-default);
+    font: inherit;
+    font-size: 12px;
+    box-shadow: var(--color-shadow-focus);
+    outline: none;
+    resize: vertical;
+}
+
+[data-view="list"] .channel-note { grid-column: 1 / -1; margin: 0; }
+[data-view="list"] .note-editor { grid-column: 1 / -1; }
+
+/* === 0.4.0: sugerencias en Taguear === */
+.tagger-about {
+    margin: 0 0 12px;
+    padding: 8px 12px;
+    max-height: 7.5em;
+    overflow: hidden;
+    border-radius: var(--radius);
+    background-color: var(--color-canvas-subtle);
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    white-space: pre-line;
+}
+
+.tagger-about[hidden], .tagger-suggestions[hidden] { display: none; }
+.tagger-suggestions { margin-bottom: 12px; }
+.tagger-suggestions h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+.tagger-suggestion-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.tagger-suggestion { border-style: dashed; }
+.tagger-suggestions .hint { margin: 6px 0 0; }
+
+/* === 0.4.0: desuscribirse === */
+.cleanup-action-cell { text-align: right; white-space: nowrap; }
+.permission-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-color: var(--color-attention-fg); }
+.permission-notice[hidden] { display: none; }
+.cleanup-table tr.row-removed { opacity: 0; transition: opacity 0.4s ease; }
+
+/* === 0.4.0: estadísticas === */
+.stats-page { max-width: 1100px; }
+
+.stat-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px;
+    margin-bottom: 20px;
+}
+
+.stat-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 14px 16px;
+    border: 1px solid var(--color-border-default);
+    border-radius: var(--radius);
+    background-color: var(--color-canvas-default);
+}
+
+.stat-value { font-size: 26px; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; color: var(--color-fg-default); }
+.stat-label { font-size: 12px; color: var(--color-fg-muted); }
+
+.stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 20px; align-items: start; }
+.stats-column > .panel:last-child { margin-bottom: 0; }
+.stats-section-title { font-size: 16px; font-weight: 600; margin: 12px 0 12px; }
+
+.bar-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+
+.bar-row {
+    display: grid;
+    grid-template-columns: minmax(90px, 38%) 1fr 3.5em;
+    align-items: center;
+    gap: 10px;
+    padding: 3px 4px;
+    border-radius: 4px;
+    font-size: 13px;
+}
+
+.bar-row:hover { background-color: var(--color-canvas-subtle); }
+.bar-row:hover .bar-fill { background-color: var(--color-accent-fg); }
+.bar-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-fg-default); }
+.bar-label .tag-display { margin: 0; }
+.bar-track { display: block; height: 12px; }
+
+/* Barra fina, anclada a la izquierda, con el extremo de los datos redondeado */
+.bar-fill {
+    display: block;
+    height: 100%;
+    min-width: 2px;
+    border-radius: 0 4px 4px 0;
+    background-color: var(--color-accent-emphasis);
+    transition: background-color 0.1s ease;
+}
+
+.bar-value { text-align: right; font-variant-numeric: tabular-nums; color: var(--color-fg-muted); }

@@ -280,3 +280,55 @@
         }
     });
 })();
+
+// Desuscribirse de un canal en YouTube (pide un segundo click para confirmar).
+(function () {
+    const page = document.querySelector('.cleanup-page');
+    const message = document.getElementById('unsubscribe-message');
+    const permissionNotice = document.getElementById('permission-notice');
+    if (!page) return;
+
+    function resetButton(button) {
+        delete button.dataset.confirming;
+        button.disabled = false;
+        button.textContent = 'Desuscribirme';
+    }
+
+    page.addEventListener('click', async (event) => {
+        const button = event.target.closest('.unsubscribe-button');
+        if (!button) return;
+
+        if (!button.dataset.confirming) {
+            button.dataset.confirming = '1';
+            button.textContent = '¿Seguro? Click de nuevo';
+            setTimeout(() => { if (button.isConnected && !button.disabled) resetButton(button); }, 4000);
+            return;
+        }
+
+        button.disabled = true;
+        button.textContent = 'Desuscribiendo…';
+        try {
+            const response = await fetch(`/api/desuscribir/${encodeURIComponent(button.dataset.channelId)}`, { method: 'POST' });
+            const result = await response.json();
+            if (result.needs_permission) {
+                resetButton(button);
+                permissionNotice.hidden = false;
+                permissionNotice.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                return;
+            }
+            if (!response.ok || !result.success) throw new Error(result.message || `Error ${response.status}`);
+            const row = button.closest('tr');
+            row.classList.add('row-removed');
+            setTimeout(() => row.remove(), 400);
+            message.textContent = `«${button.dataset.title}»: ${result.message}`;
+            message.className = 'notice notice-success';
+            message.hidden = false;
+        } catch (error) {
+            console.error('No se pudo desuscribir', error);
+            resetButton(button);
+            message.textContent = `No se pudo desuscribir de «${button.dataset.title}»: ${error.message}`;
+            message.className = 'notice notice-error';
+            message.hidden = false;
+        }
+    });
+})();

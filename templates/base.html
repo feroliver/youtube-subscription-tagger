@@ -37,12 +37,14 @@
                 News
                 <span class="nav-count is-loading" id="news-count" aria-live="polite">…</span>
             </a>
+            <a href="{{ url_for('tag_videos_page') }}" class="app-nav-link{{ ' active' if active_page == 'videos' }}" title="Videos recientes de los canales con los tags que elijas">Por tag</a>
             <a href="{{ url_for('tag_pending') }}" class="app-nav-link{{ ' active' if active_page == 'taguear' }}" title="Taguear de a uno los canales que todavía no tienen ningún tag">
                 Taguear
                 {% if nav_counts.untagged %}<span class="nav-count nav-count-muted">{{ nav_counts.untagged }}</span>{% endif %}
             </a>
             <a href="{{ url_for('cleanup_page') }}" class="app-nav-link{{ ' active' if active_page == 'depuracion' }}" title="Canales que no publican hace meses y canales archivados">Depuración</a>
             <a href="{{ url_for('edit_tags') }}" class="app-nav-link{{ ' active' if active_page == 'tags' }}" title="Colores, renombrar, fusionar y borrar tags; respaldo">Tags</a>
+            <a href="{{ url_for('stats_page') }}" class="app-nav-link{{ ' active' if active_page == 'estadisticas' }}" title="Números y gráficos de tus suscripciones">Estadísticas</a>
         </div>
         <div class="app-nav-tools">
             <a href="https://www.youtube.com/" class="nav-icon-button" target="_blank" rel="noopener noreferrer" title="Abrir YouTube en una pestaña nueva" aria-label="Abrir YouTube">
@@ -59,6 +61,9 @@
         </div>
     </nav>
 
+    {% if request.args.get('error_message') %}
+    <p class="notice notice-error page-notice" role="alert">{{ request.args.get('error_message') }}</p>
+    {% endif %}
     {% block body %}{% endblock %}
 
     <script src="{{ url_for('static', filename='theme.js') }}"></script>

@@ -94,7 +94,8 @@ document.addEventListener('DOMContentLoaded', () => {
             tags,
             rating: parseInt(card.dataset.rating || '0', 10),
             title: card.dataset.title || '',
-            search: `${card.dataset.title || ''} ${tags.join(' ').toLowerCase()}`
+            // La búsqueda también encuentra texto de las notas
+            search: `${card.dataset.title || ''} ${tags.join(' ').toLowerCase()} ${(card.dataset.note || '').toLowerCase()}`
         };
         cardIndex.set(card, entry);
         return entry;
@@ -382,7 +383,73 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!box) return;
         box.innerHTML = tags.map(tag => `
             <span class="tag-chip" style="background-color: ${tagColor(tag)};" data-tag="${escapeHtml(tag)}">${escapeHtml(tag)}<button type="button" class="tag-chip-remove" title="Quitar «${escapeHtml(tag)}»" aria-label="Quitar ${escapeHtml(tag)}">×</button></span>
-        `).join('') + '<button type="button" class="tag-add-button" title="Agregar tags">+ tag</button>';
+        `).join('') + '<button type="button" class="tag-add-button" title="Agregar tags">+ tag</button>'
+            + `<button type="button" class="note-button" title="${card.dataset.note ? 'Editar la nota' : 'Agregar una nota'}" aria-label="Nota">✎</button>`;
+    }
+
+    // --- Notas ---------------------------------------------------------------
+
+    function renderNote(card) {
+        let noteEl = card.querySelector('.channel-note');
+        const note = card.dataset.note || '';
+        if (!note) {
+            noteEl?.remove();
+        } else {
+            if (!noteEl) {
+                noteEl = document.createElement('p');
+                noteEl.className = 'channel-note';
+                noteEl.title = 'Click para editar la nota';
+                card.querySelector('.card-tags').after(noteEl);
+            }
+            noteEl.textContent = note;
+        }
+        const button = card.querySelector('.note-button');
+        if (button) button.title = note ? 'Editar la nota' : 'Agregar una nota';
+    }
+
+    function openNoteEditor(card) {
+        if (card.querySelector('.note-editor')) return;
+        const editor = document.createElement('textarea');
+        editor.className = 'note-editor';
+        editor.rows = 2;
+        editor.maxLength = 2000;
+        editor.placeholder = 'Una nota sobre el canal (Enter guarda, Esc cancela)';
+        editor.value = card.dataset.note || '';
+        card.querySelector('.channel-note')?.remove();
+        card.querySelector('.card-tags').after(editor);
+        card.classList.add('is-editing');
+        editor.focus();
+
+        let closed = false;
+        const close = async (save) => {
+            if (closed) return;
+            closed = true;
+            card.classList.remove('is-editing');
+            const value = editor.value.trim();
+            editor.remove();
+            const previous = card.dataset.note || '';
+            if (!save || value === previous) {
+                renderNote(card);
+                return;
+            }
+            card.dataset.note = value;
+            renderNote(card);
+            try {
+                await postJson(`/api/notas/${encodeURIComponent(card.dataset.channelId)}`, { nota: value });
+                indexCard(card);
+                flash(card, true);
+            } catch (error) {
+                card.dataset.note = previous;
+                renderNote(card);
+                flash(card, false);
+                showStatus(`No se pudo guardar la nota: ${error.message}`, 'error');
+            }
+        };
+        editor.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); close(true); }
+            if (event.key === 'Escape') { event.preventDefault(); close(false); }
+        });
+        editor.addEventListener('blur', () => close(true));
     }
 
     function setUniqueTags(tags) {
@@ -449,6 +516,11 @@ document.addEventListener('DOMContentLoaded', () => {
         if (removeButton) {
             const tag = removeButton.closest('.tag-chip').dataset.tag;
             saveCardTags(card, (cardIndex.get(card)?.tags || []).filter(t => t !== tag));
+            return;
+        }
+
+        if (event.target.closest('.note-button, .channel-note')) {
+            openNoteEditor(card);
             return;
         }
 

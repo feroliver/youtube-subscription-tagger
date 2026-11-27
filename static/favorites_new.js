@@ -1,4 +1,5 @@
-// Videos de favoritos y de News: agrupar/ordenar y, en favoritos, marcar como visto.
+// Páginas de videos (Favoritos, News y Por tag): agrupar, ordenar, filtrar por duración,
+// reproducir todo como lista de YouTube, marca de visto (Favoritos) y atajos de teclado.
 (function () {
     const dataNode = document.getElementById('favorites-videos-data');
     if (!dataNode) return;
@@ -10,20 +11,38 @@
         console.error('No se pudo leer la lista de videos', error);
     }
 
-    const isFavorites = dataNode.dataset.mode === 'favorites';
+    const $ = (id) => document.getElementById(id);
+    const mode = dataNode.dataset.mode;
+    const isFavorites = mode === 'favorites';
     const placeholderSrc = dataNode.dataset.placeholder || '';
-    const buttons = Array.from(document.querySelectorAll('.favorites-view-button'));
-    const results = document.getElementById('favorites-results');
-    const summary = document.getElementById('videos-summary');
-    const showSeenToggle = document.getElementById('show-seen-toggle');
-    const markAllButton = document.getElementById('mark-all-seen-button');
-    const navBadge = document.getElementById('favorites-unseen-count');
-    const updateStatus = document.getElementById('update-status');
+    const viewButtons = Array.from(document.querySelectorAll('.favorites-view-button'));
+    const results = $('favorites-results');
+    const summary = $('videos-summary');
+    const showSeenToggle = $('show-seen-toggle');
+    const markAllButton = $('mark-all-seen-button');
+    const playAllButton = $('play-all-button');
+    const durationFilter = $('duration-filter');
+    const updateStatus = $('update-status');
+    const followup = $('playlist-followup');
+    const navBadge = $('favorites-unseen-count');
 
-    // Marcas de visto hechas mientras se buscan videos nuevos: tienen prioridad sobre la respuesta
-    let pendingSeen = null;
+    // YouTube arma una lista temporal con hasta 50 videos pasados por la dirección
+    const PLAYLIST_LIMIT = 50;
+    const SHORT_SECONDS = 180;
+    const LONG_SECONDS = 1200;
 
     let viewMode = 'channel';
+    let orderedIds = [];      // orden en pantalla, para los atajos y la lista de reproducción
+    let currentIndex = -1;    // video marcado con j/k
+    let pendingSeen = null;   // marcas hechas mientras se buscan videos nuevos
+    let lastPlaylist = [];
+
+    try {
+        const savedDuration = localStorage.getItem('video-duration');
+        if (savedDuration && durationFilter?.querySelector(`option[value="${savedDuration}"]`)) {
+            durationFilter.value = savedDuration;
+        }
+    } catch (e) { /* sin localStorage */ }
 
     const parseDate = (video) => new Date(video.published_at || 0);
 
@@ -51,8 +70,27 @@
         return `${ago} · ${absolute}`;
     }
 
+    function setUpdateStatus(text, kind) {
+        if (!updateStatus) return;
+        updateStatus.textContent = text || '';
+        updateStatus.className = `update-status ${kind || ''}`;
+        updateStatus.hidden = !text;
+    }
+
+    // --- Qué se ve ---------------------------------------------------------
+
+    function passesDuration(video) {
+        const seconds = video.duration_seconds;
+        const filter = durationFilter?.value || 'todas';
+        if (filter === 'todas' || !seconds) return true;  // sin dato (vivos, estrenos): se muestran
+        if (filter === 'sin-cortos') return seconds >= SHORT_SECONDS;
+        if (filter === 'largos') return seconds > LONG_SECONDS;
+        return true;
+    }
+
     function visibleVideos() {
-        return isFavorites && !showSeenToggle?.checked ? videos.filter(video => !video.seen) : videos;
+        return videos.filter(video =>
+            (!isFavorites || showSeenToggle?.checked || !video.seen) && passesDuration(video));
     }
 
     function buildSections(list) {
@@ -82,46 +120,58 @@
             <li class="favorites-video-item${video.seen ? ' is-seen' : ''}" data-video-id="${escapeHtml(video.video_id)}">
                 <a href="${escapeHtml(video.video_url)}" target="_blank" rel="noopener noreferrer" class="video-open" tabindex="-1" aria-hidden="true">
                     <img src="${escapeHtml(video.thumbnail_url || placeholderSrc)}" alt="" class="favorites-thumbnail" loading="lazy">
+                    ${video.duration_text ? `<span class="video-duration">${escapeHtml(video.duration_text)}</span>` : ''}
                 </a>
                 <div class="favorites-video-meta">
                     <a href="${escapeHtml(video.video_url)}" target="_blank" rel="noopener noreferrer" class="video-open">${escapeHtml(video.title)}</a>
-                    <p>
-                        ${showChannel ? `<strong>${escapeHtml(video.channel_title)}</strong> · ` : ''}
-                        ${escapeHtml(formatDate(video.published_at))}
-                        ${video.duration_text ? ` · ${escapeHtml(video.duration_text)}` : ''}
-                    </p>
+                    <p>${showChannel ? `<strong>${escapeHtml(video.channel_title)}</strong> · ` : ''}${escapeHtml(formatDate(video.published_at))}</p>
                 </div>
                 ${seenButton}
             </li>`;
     }
 
-    function updateSummary() {
-        const unseen = videos.filter(video => !video.seen).length;
+    function updateSummary(shown) {
         const channels = new Set(videos.map(video => video.channel_id)).size;
-        if (summary) {
-            summary.textContent = isFavorites
-                ? `${unseen} sin ver de ${videos.length} videos, en ${channels} canales.`
-                : `${videos.length} videos en ${channels} canales.`;
+        const hiddenByDuration = videos.filter(video => !passesDuration(video)).length;
+        let text;
+        if (isFavorites) {
+            const unseen = videos.filter(video => !video.seen).length;
+            text = `${unseen} sin ver de ${videos.length} videos, en ${channels} canales.`;
+            if (showSeenToggle) {
+                showSeenToggle.parentElement.lastChild.textContent = ` Mostrar vistos (${videos.length - unseen})`;
+            }
+            if (markAllButton) markAllButton.disabled = unseen === 0;
+            if (navBadge) {
+                navBadge.textContent = String(unseen);
+                navBadge.hidden = unseen === 0;
+            }
+        } else {
+            text = `${videos.length} videos en ${channels} canales.`;
         }
-        if (showSeenToggle) {
-            showSeenToggle.parentElement.lastChild.textContent = ` Mostrar vistos (${videos.length - unseen})`;
-        }
-        if (markAllButton) markAllButton.disabled = unseen === 0;
-        if (navBadge) {
-            navBadge.textContent = String(unseen);
-            navBadge.hidden = unseen === 0;
+        if (hiddenByDuration) text += ` ${hiddenByDuration} ocultos por duración.`;
+        if (summary) summary.textContent = text;
+        if (playAllButton) {
+            playAllButton.disabled = shown === 0;
+            playAllButton.textContent = shown > PLAYLIST_LIMIT
+                ? `▶ Reproducir los primeros ${PLAYLIST_LIMIT}`
+                : `▶ Reproducir todo (${shown})`;
         }
     }
 
     function render() {
-        updateSummary();
         const sections = buildSections(visibleVideos()).filter(section => section.videos.length);
+        orderedIds = sections.flatMap(section => section.videos.map(video => video.video_id));
+        updateSummary(orderedIds.length);
+
         if (!sections.length) {
-            const allSeen = isFavorites && videos.length && !showSeenToggle?.checked;
-            const message = allSeen
-                ? 'Ya viste todos los videos nuevos. 🎉'
-                : (results.dataset.emptyMessage || 'No hay videos para mostrar.');
+            let message = results.dataset.emptyMessage || 'No hay videos para mostrar.';
+            if (videos.length && isFavorites && !showSeenToggle?.checked && videos.every(v => v.seen)) {
+                message = 'Ya viste todos los videos nuevos. 🎉';
+            } else if (videos.length) {
+                message = 'Ningún video coincide con el filtro de duración.';
+            }
             results.innerHTML = `<p class="empty-state">${escapeHtml(message)}</p>`;
+            currentIndex = -1;
             return;
         }
         results.innerHTML = sections.map(section => `
@@ -132,12 +182,17 @@
                 </ul>
             </section>
         `).join('');
+        if (currentIndex >= orderedIds.length) currentIndex = orderedIds.length - 1;
+        highlightCurrent(false);
     }
 
+    // --- Visto ---------------------------------------------------------------
+
     async function setSeen(ids, seen) {
+        if (!isFavorites || !ids.length) return;
         const wanted = new Set(ids);
-        if (pendingSeen) ids.forEach(id => pendingSeen.set(id, seen));
         videos.forEach(video => { if (wanted.has(video.video_id)) video.seen = seen; });
+        if (pendingSeen) ids.forEach(id => pendingSeen.set(id, seen));
         render();
         try {
             const response = await fetch('/api/videos/visto', {
@@ -152,53 +207,116 @@
         }
     }
 
-    buttons.forEach(button => {
+    function openVideo(videoId) {
+        const video = videos.find(v => v.video_id === videoId);
+        if (!video) return;
+        window.open(video.video_url, '_blank', 'noopener');
+        if (isFavorites && !video.seen) setTimeout(() => setSeen([videoId], true), 300);
+    }
+
+    results.addEventListener('click', (event) => {
+        const toggle = event.target.closest('.seen-toggle');
+        if (toggle) {
+            const video = videos.find(v => v.video_id === toggle.dataset.videoId);
+            if (video) setSeen([video.video_id], !video.seen);
+            return;
+        }
+        // Abrir un video desde el link lo marca como visto (con un instante para que se abra)
+        const link = event.target.closest('.video-open');
+        if (link && isFavorites) {
+            const id = link.closest('.favorites-video-item')?.dataset.videoId;
+            const video = videos.find(v => v.video_id === id);
+            if (video && !video.seen) setTimeout(() => setSeen([id], true), 300);
+        }
+    });
+
+    markAllButton?.addEventListener('click', () => {
+        setSeen(videos.filter(video => !video.seen).map(video => video.video_id), true);
+    });
+    showSeenToggle?.addEventListener('change', render);
+
+    durationFilter?.addEventListener('change', () => {
+        try { localStorage.setItem('video-duration', durationFilter.value); } catch (e) { /* ignorar */ }
+        render();
+    });
+
+    viewButtons.forEach(button => {
         button.addEventListener('click', () => {
-            buttons.forEach(other => other.classList.toggle('active', other === button));
+            viewButtons.forEach(other => other.classList.toggle('active', other === button));
             viewMode = button.dataset.view;
+            currentIndex = -1;
             render();
         });
     });
 
-    if (isFavorites) {
-        results.addEventListener('click', (event) => {
-            const toggle = event.target.closest('.seen-toggle');
-            if (toggle) {
-                const video = videos.find(v => v.video_id === toggle.dataset.videoId);
-                if (video) setSeen([video.video_id], !video.seen);
-                return;
-            }
-            // Abrir un video lo marca como visto (con un instante de espera para que se abra el link)
-            const link = event.target.closest('.video-open');
-            if (link) {
-                const item = link.closest('.favorites-video-item');
-                const video = videos.find(v => v.video_id === item?.dataset.videoId);
-                if (video && !video.seen) setTimeout(() => setSeen([video.video_id], true), 300);
-            }
-        });
+    // --- Reproducir todo -----------------------------------------------------
 
-        showSeenToggle?.addEventListener('change', render);
-
-        markAllButton?.addEventListener('click', async () => {
-            videos.forEach(video => { video.seen = true; if (pendingSeen) pendingSeen.set(video.video_id, true); });
-            render();
-            try {
-                await fetch('/api/videos/visto-todos', { method: 'POST' });
-            } catch (error) {
-                console.error('No se pudieron marcar todos como vistos', error);
-            }
-        });
+    function playAll() {
+        lastPlaylist = orderedIds.slice(0, PLAYLIST_LIMIT);
+        if (!lastPlaylist.length) return;
+        window.open(`https://www.youtube.com/watch_videos?video_ids=${lastPlaylist.join(',')}`, '_blank', 'noopener');
+        const unseenInList = lastPlaylist.filter(id => !videos.find(v => v.video_id === id)?.seen);
+        if (isFavorites && followup && unseenInList.length) {
+            $('playlist-followup-text').textContent =
+                `Se abrió una lista con ${lastPlaylist.length} videos. ¿Los marco como vistos?`;
+            followup.hidden = false;
+        }
     }
 
-    function setUpdateStatus(text, kind) {
-        if (!updateStatus) return;
-        updateStatus.textContent = text || '';
-        updateStatus.className = `update-status ${kind || ''}`;
-        updateStatus.hidden = !text;
+    playAllButton?.addEventListener('click', playAll);
+    $('playlist-mark-seen')?.addEventListener('click', () => {
+        setSeen(lastPlaylist, true);
+        followup.hidden = true;
+    });
+    $('playlist-dismiss')?.addEventListener('click', () => { followup.hidden = true; });
+
+    // --- Atajos de teclado ---------------------------------------------------
+
+    function itemElement(index) {
+        const id = orderedIds[index];
+        return id ? results.querySelector(`.favorites-video-item[data-video-id="${CSS.escape(id)}"]`) : null;
     }
 
-    // Busca videos nuevos en YouTube sin frenar la página: primero se ve lo guardado
-    async function fetchNewVideos() {
+    function highlightCurrent(scroll = true) {
+        results.querySelectorAll('.favorites-video-item.is-current').forEach(el => el.classList.remove('is-current'));
+        const element = itemElement(currentIndex);
+        if (!element) return;
+        element.classList.add('is-current');
+        if (scroll) element.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+
+    document.addEventListener('keydown', (event) => {
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        const target = event.target instanceof Element ? event.target : null;
+        if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+        const key = event.key.toLowerCase();
+        // Enter sobre un botón o link hace lo suyo, no abre el video marcado
+        if (key === 'enter' && target?.closest('button, a')) return;
+        if (key === 'j' || key === 'k') {
+            if (!orderedIds.length) return;
+            event.preventDefault();
+            const step = key === 'j' ? 1 : -1;
+            currentIndex = currentIndex < 0 ? 0 : Math.min(Math.max(currentIndex + step, 0), orderedIds.length - 1);
+            highlightCurrent();
+        } else if ((key === 'o' || key === 'enter') && currentIndex >= 0) {
+            event.preventDefault();
+            openVideo(orderedIds[currentIndex]);
+        } else if (key === 'v' && isFavorites && currentIndex >= 0) {
+            event.preventDefault();
+            const id = orderedIds[currentIndex];
+            const video = videos.find(v => v.video_id === id);
+            if (!video) return;
+            // Al marcar visto, el video se oculta: el siguiente queda en la misma posición
+            setSeen([id], !video.seen);
+        } else if (key === 'p') {
+            event.preventDefault();
+            playAll();
+        }
+    });
+
+    // --- Buscar videos nuevos ----------------------------------------------
+
+    async function refreshFavorites() {
         pendingSeen = new Map();
         setUpdateStatus('Buscando videos nuevos en YouTube…', 'is-loading');
         try {
@@ -230,6 +348,76 @@
         }
     }
 
+    // --- Por tag -------------------------------------------------------------
+
+    function setupTagPicker() {
+        const picker = $('tag-picker');
+        const daysPicker = $('days-picker');
+        const info = $('tag-picker-info');
+        if (!picker) return;
+
+        const params = new URLSearchParams(location.search);
+        let days = Number(params.get('dias')) || Number(daysPicker?.querySelector('.active')?.dataset.days) || 7;
+        let requestId = 0;
+        let timer = null;
+
+        const selectedTags = () => Array.from(picker.querySelectorAll('.tag-filter.selected')).map(b => b.dataset.tag);
+
+        async function load() {
+            const tags = selectedTags();
+            const query = new URLSearchParams();
+            if (tags.length) query.set('tags', tags.join(','));
+            query.set('dias', String(days));
+            history.replaceState(null, '', `?${query}`);
+            picker.classList.toggle('filtering', tags.length > 0);
+
+            const myRequest = ++requestId;
+            if (!tags.length) {
+                videos = [];
+                info.textContent = '';
+                setUpdateStatus('');
+                render();
+                return;
+            }
+            setUpdateStatus('Buscando videos en YouTube…', 'is-loading');
+            try {
+                const response = await fetch(`/api/videos?${query}`);
+                const result = await response.json();
+                if (myRequest !== requestId) return;  // ya se pidió otra combinación
+                videos = result.videos || [];
+                info.textContent = result.cached
+                    ? `${result.channel_count} canales · consultado hace un rato, sin gastar cuota`
+                    : `${result.channel_count} canales · ≈${result.channel_count} unidades de cuota`;
+                render();
+                setUpdateStatus(result.success ? '' : (result.message || 'No se pudo consultar YouTube.'), result.success ? '' : 'is-error');
+            } catch (error) {
+                if (myRequest !== requestId) return;
+                console.error('No se pudieron buscar los videos', error);
+                setUpdateStatus('No se pudo consultar YouTube.', 'is-error');
+            }
+        }
+
+        // Una pausa corta: elegir varios tags seguidos hace una sola consulta
+        const scheduleLoad = () => { clearTimeout(timer); timer = setTimeout(load, 700); };
+
+        picker.addEventListener('click', (event) => {
+            const button = event.target.closest('.tag-filter');
+            if (!button) return;
+            button.classList.toggle('selected');
+            scheduleLoad();
+        });
+        daysPicker?.addEventListener('click', (event) => {
+            const button = event.target.closest('.segmented-option');
+            if (!button) return;
+            days = Number(button.dataset.days);
+            daysPicker.querySelectorAll('.segmented-option').forEach(b => b.classList.toggle('active', b === button));
+            scheduleLoad();
+        });
+
+        load();
+    }
+
     render();
-    if (isFavorites) fetchNewVideos();
+    if (isFavorites) refreshFavorites();
+    if (mode === 'tags') setupTagPicker();
 })();

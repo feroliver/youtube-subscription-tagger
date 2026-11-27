@@ -28,6 +28,16 @@
     const progressFill = document.getElementById('tagger-progress-fill');
     const statusEl = document.getElementById('refresh-status');
 
+    const aboutEl = document.getElementById('tagger-about');
+    const suggestionsBox = document.getElementById('tagger-suggestions');
+    const suggestionList = document.getElementById('tagger-suggestion-list');
+    const similarEl = document.getElementById('tagger-similar');
+    const suggestStatus = document.getElementById('tagger-suggest-status');
+
+    // Tags sugeridos y descripción de cada canal (se cargan después de mostrar la página)
+    let suggestions = {};
+    let abouts = {};
+
     let index = 0;
     let doneCount = 0;
     let selectedTags = [];
@@ -121,8 +131,75 @@
         renderSelected();
         renderStars(channel.rating);
         renderProgress();
+        renderSuggestions();
         inputEl.focus();
     }
+
+    function renderSuggestions() {
+        const channel = currentChannel();
+        if (!channel || !suggestionsBox) return;
+        const about = abouts[channel.channel_id] || '';
+        aboutEl.textContent = about.length >= 400 ? `${about}…` : about;
+        aboutEl.hidden = !about;
+
+        const proposal = suggestions[channel.channel_id];
+        const pending = (proposal?.tags || []).filter(item =>
+            !selectedTags.some(tag => tag.toLowerCase() === item.tag.toLowerCase()));
+        suggestionsBox.hidden = !pending.length;
+        if (!pending.length) return;
+        suggestionList.innerHTML = '';
+        pending.forEach(item => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'tagger-tag-option tagger-suggestion';
+            button.dataset.tag = item.tag;
+            button.style.backgroundColor = getTagColor(item.tag);
+            button.title = `Click para agregar · ${Math.round(item.score * 100)}% de los canales parecidos lo tienen`;
+            button.textContent = `+ ${item.tag} `;
+            const score = document.createElement('span');
+            score.className = 'tagger-tag-count';
+            score.textContent = `${Math.round(item.score * 100)}%`;
+            button.appendChild(score);
+            suggestionList.appendChild(button);
+        });
+        similarEl.textContent = proposal.similar?.length ? `Se parece a: ${proposal.similar.join(', ')}` : '';
+    }
+
+    function setSuggestStatus(text, kind) {
+        if (!suggestStatus) return;
+        suggestStatus.textContent = text || '';
+        suggestStatus.className = `update-status ${kind || ''}`;
+        suggestStatus.hidden = !text;
+    }
+
+    // Primero se leen de YouTube las descripciones que falten (1 unidad cada 50 canales, solo la primera vez)
+    async function loadSuggestions() {
+        try {
+            setSuggestStatus('Preparando sugerencias de tags…', 'is-loading');
+            const fetched = await fetch('/api/canales/descripciones', { method: 'POST' });
+            if (!fetched.ok) {
+                const result = await fetched.json().catch(() => ({}));
+                console.warn('No se pudieron leer descripciones:', result.message);
+            }
+            const response = await fetch('/api/sugerencias');
+            const result = await response.json();
+            suggestions = result.suggestions || {};
+            abouts = result.about || {};
+            setSuggestStatus('');
+            renderSuggestions();
+        } catch (error) {
+            console.error('No se pudieron cargar las sugerencias', error);
+            setSuggestStatus('No se pudieron cargar las sugerencias de tags.', 'is-error');
+        }
+    }
+
+    suggestionList?.addEventListener('click', (event) => {
+        const button = event.target.closest('.tagger-suggestion');
+        if (!button) return;
+        addTag(button.dataset.tag);
+        renderSuggestions();
+        inputEl.focus();
+    });
 
     function addTag(tag) {
         const clean = (tag || '').trim();
@@ -131,11 +208,13 @@
             selectedTags.push(clean);
         }
         renderSelected();
+        renderSuggestions();
     }
 
     function removeTag(tag) {
         selectedTags = selectedTags.filter(t => t !== tag);
         renderSelected();
+        renderSuggestions();
     }
 
     function addTagsFromInput() {
@@ -260,4 +339,5 @@
     });
 
     render();
+    if (channels.length) loadSuggestions();
 })();

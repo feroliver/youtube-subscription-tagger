@@ -48,6 +48,16 @@ El sistema está diseñado para:
 - Abrir un video lo marca como visto; también se puede marcar a mano o "todo como visto".
 - Agrupaciones/orden: por canal, fecha descendente, fecha ascendente, últimos 7 días.
 
+### 2.5 Funciones de la 0.4.0
+- **Videos por tag:** videos de los últimos 2, 7 o 30 días de los canales con cualquiera de los tags elegidos.
+- **Reproducir todo:** en las páginas de videos, abre en YouTube una lista temporal (`watch_videos?video_ids=…`, hasta 50) con los videos en pantalla.
+- **Filtro por duración:** todas / sin cortos ni Shorts (≥ 3 min) / largos (> 20 min).
+- **Atajos en páginas de videos:** `j`/`k`, `o`/Enter, `v` (visto), `p` (reproducir).
+- **Notas por canal**, visibles en la tarjeta, incluidas en la búsqueda y en el respaldo.
+- **Sugerencias de tags** en Taguear, a partir de canales tagueados con descripciones parecidas (ver `suggestions.py`).
+- **Estadísticas:** totales y barras por tag, estrellas, actividad y videos de favoritos.
+- **Desuscribirse** desde Depuración, con doble confirmación; el canal queda archivado.
+
 ---
 
 ## 3) Actores y contexto de uso
@@ -99,6 +109,8 @@ El sistema está diseñado para:
 - `last_video_at`, `last_checked_at` (relevamiento de actividad)
 - `uploads_playlist_id` (lista de videos subidos; no cambia, se guarda para ahorrar consultas)
 - `added_at` (cuándo apareció en la app; NULL para canales anteriores a la 0.3.0)
+- `notes` (nota libre del usuario)
+- `about_text`, `about_country`, `about_language`, `about_fetched_at` (descripción de YouTube, para sugerir tags)
 - `archived_at` (NULL = activo; con fecha = el usuario se desuscribió)
 
 ### 5.2 Entidad TagColor
@@ -114,6 +126,7 @@ Claves usadas: `favorites_last_check_at`, `activity_last_survey_at`, `my_channel
 ### 5.4 Entidad FavoriteVideoCache
 - `video_id` (PK)
 - `channel_id`, `channel_title`, `title`, `published_at`, `thumbnail_url`, `video_url`, `duration_text`
+- `duration_seconds`
 - `seen` (0/1)
 
 Objetivo: los videos de favoritos de la ventana de 30 días, con su marca de visto.
@@ -123,12 +136,14 @@ Objetivo: los videos de favoritos de la ventana de 30 días, con su marca de vis
 ## 6) Integraciones externas
 
 ### 6.1 YouTube Data API v3
-- Scope mínimo: `youtube.readonly`.
+- Scope pedido: `youtube` (administrar), usado solo para desuscribirse. Con un token anterior de `youtube.readonly` todo lo demás funciona y la UI ofrece volver a autorizar.
 - Operaciones usadas:
   - lectura de datos del canal autenticado,
   - lectura paginada de suscripciones,
   - lectura de playlist de uploads por canal,
-  - lectura de duración por lote de videos.
+  - lectura de duración por lote de videos,
+  - lectura de descripción, palabras clave, país e idioma de canales (de a 50),
+  - búsqueda y borrado de una suscripción (desuscribirse: ~51 unidades).
 
 ### 6.2 OAuth 2.0
 - Autorización desde la propia web: si no hay credenciales válidas, la app muestra una página con el botón «Autorizar con Google» (`/autorizar` → Google → `/oauth2callback`), con redirección loopback a `127.0.0.1` y PKCE.
@@ -198,6 +213,8 @@ Objetivo: los videos de favoritos de la ventana de 30 días, con su marca de vis
 - `GET /news`: videos de las últimas 48 h de los canales con tag `news`.
 - `GET /taguear`: tagueo rápido de canales sin tags.
 - `GET /depuracion`: canales inactivos hace N meses (3, 6, 12, 24) y canales archivados.
+- `GET /videos?tags=a,b&dias=2|7|30`: videos recientes de los canales con alguno de esos tags (los busca el navegador con `GET /api/videos`, con caché de 5 min).
+- `GET /estadisticas`: totales y gráficos de barras (tags, estrellas, actividad, videos de favoritos).
 - `GET /tags`: administración de tags y respaldo. Acepta `?mensaje=` y `?error=` para avisos.
 - `GET /ayuda`: instrucciones de uso.
 - `GET /autorizar` → Google → `GET /oauth2callback`: autorización OAuth desde el navegador.
@@ -210,6 +227,10 @@ Objetivo: los videos de favoritos de la ventana de 30 días, con su marca de vis
 - `POST /api/tags/color/<tag_name>` `{color: "#rgb" | "#rrggbb"}` → `{success, all_colors}`.
 - `POST /api/rating/<channel_id>` `{rating: 1..5 | null}` → `{success, rating}`.
 - `POST /api/canales/<channel_id>/borrar`: borra definitivamente un canal **archivado** (404 si no lo está).
+- `POST /api/notas/<channel_id>` `{nota}`: guarda o borra la nota.
+- `POST /api/canales/descripciones`: lee de YouTube las descripciones que faltan.
+- `GET /api/sugerencias` → `{suggestions: {channel_id: {tags: [{tag, score}], similar}}, about}`.
+- `POST /api/desuscribir/<channel_id>`: desuscribe en YouTube y archiva. 403 con `needs_permission` y `authorize_url` si el token no tiene el scope `youtube`.
 
 ### Videos
 - `POST /api/favoritos/actualizar` `{force?}` → `{success, fetched, message, videos, unseen}`.
@@ -264,7 +285,7 @@ Objetivo: los videos de favoritos de la ventana de 30 días, con su marca de vis
 ### 10.5 Seguridad operativa
 - Requiere secreto de cliente OAuth local.
 - Recomendada configuración de `FLASK_SECRET_KEY` en entornos no dev.
-- El sistema opera con permisos de solo lectura en YouTube (scope readonly).
+- El sistema solo modifica la cuenta de YouTube cuando el usuario aprieta «Desuscribirme» (con doble confirmación).
 
 ---
 

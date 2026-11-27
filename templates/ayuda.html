@@ -24,8 +24,11 @@
             <li><a href="#taguear">Taguear pendientes</a></li>
             <li><a href="#favoritos">Favoritos</a></li>
             <li><a href="#news">News</a></li>
+            <li><a href="#por-tag">Videos por tag</a></li>
+            <li><a href="#reproducir">Reproducir todo y filtro por duración</a></li>
             <li><a href="#depuracion">Depuración y archivados</a></li>
             <li><a href="#administrar-tags">Administrar tags y respaldo</a></li>
+            <li><a href="#estadisticas">Estadísticas</a></li>
             <li><a href="#atajos">Atajos de teclado</a></li>
             <li><a href="#problemas">Cuota de YouTube y problemas comunes</a></li>
         </ol>
@@ -34,7 +37,7 @@
     <section class="help-section" id="que-es">
         <h2>Qué es</h2>
         <p>YouTube Subscription Tagger te ayuda a ordenar tus suscripciones de YouTube. A cada canal le podés poner <strong>tags</strong> (etiquetas) y una <strong>calificación de 1 a 5 estrellas</strong>, y después filtrar la lista con eso.</p>
-        <p>Todo lo que cargás se guarda en tu computadora. <strong>La app nunca cambia nada en tu cuenta de YouTube</strong>: solo tiene permiso de lectura. Por eso, para desuscribirte de un canal tenés que hacerlo desde YouTube.</p>
+        <p>Todo lo que cargás se guarda en tu computadora. <strong>La app solo cambia algo en tu cuenta de YouTube cuando vos apretás «Desuscribirme»</strong> en <a href="#depuracion">Depuración</a>; el resto del tiempo solo lee.</p>
     </section>
 
     <section class="help-section" id="navegacion">
@@ -45,6 +48,7 @@
             <li><strong>News</strong>: videos de las últimas {{ news_window_hours }} horas de los canales con el tag <em>{{ news_tag }}</em>.</li>
             <li><strong>Taguear</strong>: canales que todavía no tienen ningún tag.</li>
         </ul>
+        <p><strong>Por tag</strong> muestra los videos recientes de los canales con los tags que elijas, y <strong>Estadísticas</strong>, un resumen con gráficos.</p>
         <p>A la derecha están los accesos a YouTube y a tu historial, esta ayuda (<strong>?</strong>) y el cambio de tema claro/oscuro.</p>
     </section>
 
@@ -52,6 +56,8 @@
         <h2>La lista de canales</h2>
         <p>Cada tarjeta muestra el nombre del canal (con un click se abre en YouTube), las estrellas, hace cuánto publicó su último video (si ya hiciste un <a href="#depuracion">relevamiento</a>) y sus tags.</p>
         <p>Arriba de la lista podés buscar, elegir el orden y cambiar entre <strong>vista en tarjetas</strong> y <strong>vista en lista</strong>.</p>
+        <h3>Notas</h3>
+        <p>Pasá el mouse por una tarjeta y hacé click en <strong>✎</strong> para escribir una nota sobre el canal (por ejemplo, quién te lo recomendó). <kbd>Enter</kbd> guarda, <kbd>Shift</kbd>+<kbd>Enter</kbd> agrega un renglón y <kbd>Esc</kbd> cancela. La nota se ve en la tarjeta, el buscador también busca en las notas y se guardan en el respaldo.</p>
     </section>
 
     <section class="help-section" id="tags">
@@ -110,7 +116,8 @@
 
     <section class="help-section" id="taguear">
         <h2>Taguear pendientes</h2>
-        <p>Recorrés de a uno los canales que todavía no tienen ningún tag.</p>
+        <p>Recorrés de a uno los canales que todavía no tienen ningún tag. Para cada canal ves su descripción de YouTube y <strong>tags sugeridos</strong>: la app busca los canales que ya tagueaste con descripciones parecidas y te propone los tags que más se repiten entre ellos, con el porcentaje de esos canales que los tienen. Un click en una sugerencia la agrega. Aciertan más o menos dos de cada tres veces, así que conviene revisarlas.</p>
+        <p class="hint">La primera vez, la app lee las descripciones de tus canales en YouTube (gasta una unidad de cuota cada 50 canales).</p>
         <ul>
             <li>Escribí tags y apretá <kbd>Enter</kbd> o <kbd>,</kbd> para agregarlos, o hacé click en <strong>Tus tags más usados</strong>.</li>
             <li>Con el campo vacío, <kbd>Enter</kbd> guarda y pasa al siguiente canal.</li>
@@ -134,6 +141,17 @@
         <p>Muestra los videos de las <strong>últimas {{ news_window_hours }} horas</strong> de los canales con el tag <strong>{{ news_tag }}</strong>. El número de la barra se reutiliza durante unos minutos para no gastar cuota de más; al entrar a News siempre se consulta de nuevo.</p>
     </section>
 
+    <section class="help-section" id="por-tag">
+        <h2>Videos por tag</h2>
+        <p>Elegí uno o más tags y un período (2, 7 o 30 días) para ver los videos recientes de esos canales. Con varios tags se muestran los canales que tengan <em>cualquiera</em> de ellos. Cada consulta gasta más o menos una unidad de cuota por canal; si repetís la misma combinación dentro de unos minutos, no gasta nada. La combinación queda en la dirección de la página, así que la podés guardar como favorito del navegador.</p>
+    </section>
+
+    <section class="help-section" id="reproducir">
+        <h2>Reproducir todo y filtro por duración</h2>
+        <p>En Favoritos, News y Por tag, <strong>▶ Reproducir todo</strong> abre en YouTube una lista de reproducción con los videos que se ven en pantalla, en el mismo orden (hasta 50 por vez, un límite de YouTube). En Favoritos, después te pregunta si querés marcarlos como vistos.</p>
+        <p>El selector <strong>Duración</strong> oculta los videos cortos y los Shorts (menos de 3 minutos) o deja solo los largos (más de 20 minutos). La elección se recuerda.</p>
+    </section>
+
     <section class="help-section" id="depuracion">
         <h2>Depuración y archivados</h2>
         <p>Sirve para encontrar canales que <strong>dejaron de publicar</strong> y decidir si seguir suscripto.</p>
@@ -143,6 +161,9 @@
             <li>Elegí el período: {% for option in month_options %}<strong>{{ option }}</strong>{% if not loop.last %}{% if loop.revindex == 2 %} o {% else %}, {% endif %}{% endif %}{% endfor %} meses sin publicar (por defecto, {{ default_months }}).</li>
         </ol>
         <p>En la misma tabla podés cambiar las estrellas y los tags: hacé click en la celda de tags, escribí y apretá <kbd>Enter</kbd> (o <kbd>Esc</kbd> para cancelar). Las fechas quedan guardadas y también se ven en la lista principal.</p>
+        <h3>Desuscribirse</h3>
+        <p>Cada canal de la lista tiene el botón <strong>Desuscribirme</strong> (pide un segundo click para confirmar). Te desuscribe en YouTube y archiva el canal con sus tags y estrellas. Cuesta unas 51 unidades de cuota por canal.</p>
+        <p class="help-callout">La primera vez, la app te va a pedir un permiso nuevo en Google: «administrar tu cuenta de YouTube». Es el que permite desuscribirte; la app lo usa solo cuando apretás ese botón.</p>
         <p>Al final de la página están los <strong>archivados</strong>: los canales de los que te desuscribiste. Si no los querés más, <strong>Borrar</strong> los elimina para siempre (pide un segundo click para confirmar).</p>
     </section>
 
@@ -158,6 +179,11 @@
         <p><strong>Descargar respaldo</strong> guarda un archivo con tus tags, estrellas y colores. <strong>Importar respaldo</strong> los restaura: los canales que están en el archivo quedan con los tags y estrellas del respaldo, y el resto no se toca.</p>
     </section>
 
+    <section class="help-section" id="estadisticas">
+        <h2>Estadísticas</h2>
+        <p>Un resumen de tus suscripciones: cuántos canales tienen tags y estrellas, cuántos canales hay por tag, por calificación y según hace cuánto publicaron, y qué publicaron tus favoritos en los últimos días (por semana, cuántas horas, cuántos cortos y largos, y quiénes publican más). Pasá el mouse por una barra para ver el número exacto.</p>
+    </section>
+
     <section class="help-section" id="atajos">
         <h2>Atajos de teclado</h2>
         <ul>
@@ -165,6 +191,7 @@
             <li><kbd>Esc</kbd> en el buscador: borrar la búsqueda (otra vez: salir del buscador).</li>
             <li><kbd>↑</kbd> <kbd>↓</kbd> <kbd>Enter</kbd> <kbd>Tab</kbd>: elegir de la lista de sugerencias de tags.</li>
             <li><kbd>←</kbd> <kbd>→</kbd> en Taguear: canal anterior o siguiente.</li>
+            <li>En Favoritos, News y Por tag: <kbd>j</kbd> / <kbd>k</kbd> siguiente / anterior video, <kbd>o</kbd> o <kbd>Enter</kbd> abrirlo, <kbd>v</kbd> marcarlo como visto (Favoritos) y <kbd>p</kbd> reproducir todo.</li>
         </ul>
     </section>
 
@@ -177,7 +204,7 @@
         <ol>
             <li>Apretá el botón y elegí tu cuenta.</li>
             <li>Si Google muestra <em>"Google no verificó esta app"</em>, entrá en <strong>Configuración avanzada</strong> y después en <strong>Ir a … (no seguro)</strong>. Es tu propia app, así que es seguro continuar.</li>
-            <li>Aceptá el permiso de solo lectura. Google te devuelve a la app, que vuelve a funcionar.</li>
+            <li>Aceptá el permiso. Google te devuelve a la app, que vuelve a funcionar.</li>
         </ol>
         <p>Si en cambio dice <strong>No hay conexión con Google</strong>, el problema es la conexión a internet y no hace falta autorizar de nuevo: apretá <strong>Reintentar</strong>.</p>
         <h3>No aparecen canales</h3>

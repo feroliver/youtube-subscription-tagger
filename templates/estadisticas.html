@@ -1,0 +1,103 @@
+{% extends 'base.html' %}
+{% set active_page = 'estadisticas' %}
+{% block title %}Estadísticas{% endblock %}
+
+{# Lista de barras horizontales de una sola serie: etiqueta, barra y valor escrito.
+   El largo es proporcional al máximo de la lista; el valor exacto también va en el tooltip. #}
+{% macro bar_list(items, unit='canales', chip_colors=None) %}
+{% set maximum = (items|map(attribute=1)|max) if items else 0 %}
+<ul class="bar-list">
+    {% for label, value in items %}
+    <li class="bar-row" title="{{ label }}: {{ value }} {{ unit }}">
+        <span class="bar-label">
+            {% if chip_colors is not none %}
+            <span class="tag-display" style="background-color: {{ chip_colors.get(label, DEFAULT_TAG_COLOR) }};">{{ label }}</span>
+            {% else %}{{ label }}{% endif %}
+        </span>
+        <span class="bar-track">
+            <span class="bar-fill" style="width: {{ ((value / maximum) * 100) if maximum else 0 }}%;"></span>
+        </span>
+        <span class="bar-value">{{ value }}</span>
+    </li>
+    {% endfor %}
+</ul>
+{% endmacro %}
+
+{% block body %}
+{% set t = stats.totals %}
+{% set v = stats.videos %}
+<main class="page stats-page">
+    <div class="page-header">
+        <div>
+            <h1>Estadísticas</h1>
+            <p class="page-subtitle">Un resumen de tus suscripciones y de lo que publican tus favoritos.</p>
+        </div>
+    </div>
+
+    <section class="stat-tiles" aria-label="Totales">
+        <div class="stat-tile"><span class="stat-value">{{ t.active }}</span><span class="stat-label">canales</span></div>
+        <div class="stat-tile">
+            <span class="stat-value">{{ ((t.tagged / t.active) * 100)|round|int if t.active else 0 }}%</span>
+            <span class="stat-label">con tags ({{ t.tagged }})</span>
+        </div>
+        <div class="stat-tile">
+            <span class="stat-value">{{ ((t.rated / t.active) * 100)|round|int if t.active else 0 }}%</span>
+            <span class="stat-label">calificados ({{ t.rated }})</span>
+        </div>
+        <div class="stat-tile"><span class="stat-value">{{ t.favorites }}</span><span class="stat-label">favoritos (4★ y 5★)</span></div>
+        <div class="stat-tile"><span class="stat-value">{{ t.tags }}</span><span class="stat-label">tags distintos</span></div>
+        <div class="stat-tile"><span class="stat-value">{{ t.archived }}</span><span class="stat-label">archivados</span></div>
+    </section>
+
+    <div class="stats-grid">
+        <section class="panel">
+            <h2>Canales por tag</h2>
+            {% if stats.tags %}{{ bar_list(stats.tags, chip_colors=tag_colors) }}{% else %}<p class="empty-state">Todavía no hay tags.</p>{% endif %}
+        </section>
+
+        <div class="stats-column">
+            <section class="panel">
+                <h2>Estrellas</h2>
+                {{ bar_list(stats.ratings) }}
+            </section>
+
+            <section class="panel">
+                <h2>Último video publicado</h2>
+                {% if last_survey %}
+                <p class="hint">Según el último relevamiento, {{ last_survey|hace }}. Para datos al día, relevá de nuevo en <a href="{{ url_for('cleanup_page') }}">Depuración</a>.</p>
+                {% endif %}
+                {{ bar_list(stats.activity) }}
+                {% if stats.activity_unchecked %}
+                <p class="hint">{{ stats.activity_unchecked }} canales todavía no se relevaron. Podés hacerlo en <a href="{{ url_for('cleanup_page') }}">Depuración</a>.</p>
+                {% endif %}
+            </section>
+        </div>
+    </div>
+
+    <h2 class="stats-section-title">Videos de tus favoritos (últimos {{ window_days }} días)</h2>
+    {% if v.total %}
+    <section class="stat-tiles" aria-label="Videos de favoritos">
+        <div class="stat-tile"><span class="stat-value">{{ v.total }}</span><span class="stat-label">videos</span></div>
+        <div class="stat-tile">
+            <span class="stat-value">{{ ((v.seen / v.total) * 100)|round|int }}%</span>
+            <span class="stat-label">vistos ({{ v.seen }})</span>
+        </div>
+        <div class="stat-tile"><span class="stat-value">{{ v.hours }}</span><span class="stat-label">horas en total</span></div>
+        <div class="stat-tile"><span class="stat-value">{{ v.short }}</span><span class="stat-label">cortos o Shorts (menos de 3 min)</span></div>
+        <div class="stat-tile"><span class="stat-value">{{ v.long }}</span><span class="stat-label">largos (más de 20 min)</span></div>
+    </section>
+    <div class="stats-grid">
+        <section class="panel">
+            <h2>Videos por semana</h2>
+            {{ bar_list(v.weekly, unit='videos') }}
+        </section>
+        <section class="panel">
+            <h2>Los que más publican</h2>
+            {{ bar_list(v.top_channels, unit='videos') }}
+        </section>
+    </div>
+    {% else %}
+    <p class="empty-state">Todavía no hay videos guardados. Entrá a <a href="{{ url_for('favorites_new_videos') }}">Favoritos</a> para buscarlos.</p>
+    {% endif %}
+</main>
+{% endblock %}

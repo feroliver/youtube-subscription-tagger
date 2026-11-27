@@ -87,7 +87,7 @@
         <div id="channels-container">
             {% for channel in channels %}
             {% set rating = channel.rating or 0 %}
-            <article class="channel-card" data-channel-id="{{ channel.channel_id }}" data-tags='{{ channel.tags|tojson }}' data-rating="{{ rating }}" data-title="{{ channel.title|lower }}" data-last-video="{{ channel.last_video_at or '' }}" data-added="{{ channel.added_at or '' }}" data-order="{{ loop.index0 }}">
+            <article class="channel-card" data-channel-id="{{ channel.channel_id }}" data-tags='{{ channel.tags|tojson }}' data-rating="{{ rating }}" data-title="{{ channel.title|lower }}" data-last-video="{{ channel.last_video_at or '' }}" data-added="{{ channel.added_at or '' }}" data-note="{{ channel.notes or '' }}">
                 <img src="{{ channel.thumbnail_url or url_for('static', filename='placeholder.svg') }}" alt="" class="thumbnail" loading="lazy" decoding="async">
                 <div class="channel-info">
                     <h3><a href="https://www.youtube.com/channel/{{ channel.channel_id }}" target="_blank" rel="noopener noreferrer" title="Abrir el canal en YouTube">{{ channel.title }}</a></h3>
@@ -103,7 +103,11 @@
                         <span class="tag-chip" style="background-color: {{ tag_colors.get(tag, DEFAULT_TAG_COLOR) }};" data-tag="{{ tag }}">{{ tag }}<button type="button" class="tag-chip-remove" title="Quitar «{{ tag }}»" aria-label="Quitar {{ tag }}">×</button></span>
                         {% endfor %}
                         <button type="button" class="tag-add-button" title="Agregar tags">+ tag</button>
+                        <button type="button" class="note-button" title="{{ 'Editar la nota' if channel.notes else 'Agregar una nota' }}" aria-label="Nota">✎</button>
                     </div>
+                    {% if channel.notes %}
+                    <p class="channel-note" title="Click para editar la nota">{{ channel.notes }}</p>
+                    {% endif %}
                 </div>
             </article>
             {% else %}

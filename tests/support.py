@@ -29,7 +29,7 @@ class AppTestCase(unittest.TestCase):
         self._originals = {name: getattr(yt, name) for name in (
             'get_authenticated_service', 'get_my_channel_info', 'get_all_subscriptions',
             'get_uploads_playlist_ids', 'get_new_videos_for_channel', 'add_durations',
-            'get_latest_video_date',
+            'get_latest_video_date', 'can_manage_subscriptions', 'unsubscribe', 'get_channels_about',
         )}
         yt.get_authenticated_service = lambda interactive=False: FakeService()
         yt.get_my_channel_info = lambda service: 'Canal de prueba'

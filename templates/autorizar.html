@@ -16,19 +16,17 @@
             {% else %}
                 <h2>Hay que autorizar la app con Google</h2>
                 <p>{{ problem.message }}</p>
-                <p>La app necesita permiso para <strong>leer</strong> tus suscripciones de YouTube. No puede cambiar nada de tu cuenta.</p>
+                <p>La app necesita permiso para leer tus suscripciones de YouTube y, si vos lo pedís desde Depuración, desuscribirte de un canal. Nunca cambia nada de tu cuenta por su cuenta.</p>
                 <a href="{{ url_for('start_authorization') }}" class="tagger-primary-button auth-button">Autorizar con Google</a>
                 <h3>Qué va a pasar</h3>
                 <ol>
                     <li>Te lleva a Google. Elegí tu cuenta.</li>
                     <li>Si aparece «Google no verificó esta app», entrá en <strong>Configuración avanzada</strong> y después en <strong>Ir a … (no seguro)</strong>. Es tu propia app, así que es seguro.</li>
-                    <li>Aceptá el permiso de lectura. Google te devuelve acá y la app carga normalmente.</li>
+                    <li>Aceptá el permiso. Google te devuelve acá y la app carga normalmente.</li>
                 </ol>
             {% endif %}
 
-            {% if callback_error %}
-                <p class="error auth-error">{{ callback_error }}</p>
-            {% endif %}
+
         </section>
     </main>
 {% endblock %}

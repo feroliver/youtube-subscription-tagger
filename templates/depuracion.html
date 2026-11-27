@@ -22,6 +22,13 @@
             </div>
         </section>
 
+        <p class="notice notice-success" id="unsubscribe-message" role="status" hidden></p>
+        <div class="notice permission-notice" id="permission-notice"{{ ' hidden' if can_unsubscribe }}>
+            Para desuscribirte desde acá, la app necesita un permiso nuevo en Google (administrar tus suscripciones).
+            Solo se usa cuando apretás «Desuscribirme».
+            <a href="{{ url_for('start_authorization', next=url_for('cleanup_page', meses=months)) }}" class="btn btn-small btn-primary">Autorizar con Google</a>
+        </div>
+
         <section class="cleanup-summary">
             <p>
                 {{ total_channels }} canales en total ·
@@ -29,6 +36,7 @@
                 último relevamiento:
                 {% if last_survey %}<span class="cleanup-date" data-iso="{{ last_survey }}">{{ last_survey }}</span>{% else %}nunca{% endif %}
             </p>
+            <p class="cleanup-note">Desuscribirte cuesta unas 51 unidades de cuota por canal. El canal queda archivado con sus tags y estrellas.</p>
             <p class="cleanup-note">Relevar consulta YouTube una vez por canal. Cuesta cerca de 1 unidad de cuota por canal, sobre un límite diario de 10.000.</p>
             <div class="cleanup-progress" id="survey-progress" hidden>
                 <div class="tagger-progress-bar"><div class="tagger-progress-fill" id="survey-progress-fill"></div></div>
@@ -45,6 +53,7 @@
                         <th>Último video</th>
                         <th>Estrellas</th>
                         <th>Tags</th>
+                        <th></th>
                     </tr>
                 </thead>
                 <tbody>
@@ -74,6 +83,9 @@
                                 <span class="cleanup-tags-display">
                                     {% for tag in channel.tags %}<span class="tag-display" style="background-color: {{ tag_colors.get(tag, DEFAULT_TAG_COLOR) }};">{{ tag }}</span>{% else %}<span class="cleanup-muted">sin tags</span>{% endfor %}
                                 </span>
+                            </td>
+                            <td class="cleanup-action-cell">
+                                <button type="button" class="btn btn-small btn-danger unsubscribe-button" data-channel-id="{{ channel.channel_id }}" data-title="{{ channel.title }}" title="Desuscribirte en YouTube y archivar el canal">Desuscribirme</button>
                             </td>
                         </tr>
                     {% endfor %}
