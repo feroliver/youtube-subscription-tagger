@@ -854,5 +854,66 @@ def get_stats_data():
     return {"channels": channels, "archived": archived, "videos": videos}
 
 
-# Initialize the database when this module is imported
+# --- Respaldos automáticos ----------------------------------------------------
+
+BACKUP_DIR_NAME = 'respaldos'
+BACKUPS_TO_KEEP = 3
+
+
+def backup_database(keep=BACKUPS_TO_KEEP, stamp=None):
+    """Copia la base a respaldos/ y deja solo las `keep` copias más recientes.
+
+    Se llama al arrancar, antes de las migraciones. Si la base no cambió desde el último
+    respaldo no se hace otra copia, así varios reinicios seguidos no tapan respaldos útiles.
+    Devuelve la ruta de la copia nueva, o None si no hizo falta.
+    """
+    if not os.path.isfile(DATABASE_NAME) or os.path.getsize(DATABASE_NAME) == 0:
+        return None
+    backup_dir = os.path.join(os.path.dirname(os.path.abspath(DATABASE_NAME)), BACKUP_DIR_NAME)
+    base_name = os.path.splitext(os.path.basename(DATABASE_NAME))[0]
+    try:
+        os.makedirs(backup_dir, exist_ok=True)
+        stamp = stamp or datetime.now().strftime('%Y%m%d-%H%M%S')
+        target = os.path.join(backup_dir, f"{base_name}-{stamp}.db")
+        temporary = target + '.tmp'
+        # La API de respaldo de SQLite hace una copia consistente aunque la base esté en uso
+        source = sqlite3.connect(DATABASE_NAME)
+        destination = sqlite3.connect(temporary)
+        try:
+            source.backup(destination)
+        finally:
+            destination.close()
+            source.close()
+
+        existing = _list_backups(backup_dir, base_name)
+        if existing and _same_content(existing[-1], temporary):
+            os.remove(temporary)
+            logging.info("Database unchanged since the last backup; no new copy.")
+            return None
+        os.replace(temporary, target)
+        for old in _list_backups(backup_dir, base_name)[:-keep]:
+            os.remove(old)
+        logging.info(f"Database backed up to {target}.")
+        return target
+    except (OSError, sqlite3.Error) as error:
+        logging.error(f"Could not back up the database: {error}")
+        return None
+
+
+def _list_backups(backup_dir, base_name):
+    """Respaldos de más viejo a más nuevo (el nombre lleva la fecha, así que alcanza con ordenar)."""
+    prefix = f"{base_name}-"
+    return sorted(
+        os.path.join(backup_dir, name) for name in os.listdir(backup_dir)
+        if name.startswith(prefix) and name.endswith('.db')
+    )
+
+
+def _same_content(path_a, path_b):
+    import filecmp
+    return filecmp.cmp(path_a, path_b, shallow=False)
+
+
+# Al importar el módulo: respaldar y después crear o migrar la base
+backup_database()
 init_db()

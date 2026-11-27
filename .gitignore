@@ -13,6 +13,8 @@ token.pickle
 token.json
 client_secrets.json
 subscriptions.db
+respaldos/
+*.db
 *.log
 
 # Notas locales para agentes (rutas y datos de esta máquina)

@@ -1,3 +1,8 @@
+import os
+import sqlite3
+import tempfile
+import unittest
+
 from support import AppTestCase, db
 
 
@@ -123,3 +128,39 @@ class FavoriteVideoTests(AppTestCase):
         ])
         db.prune_favorite_videos('2026-11-01T00:00:00Z', ['a'])
         self.assertEqual([v['video_id'] for v in db.get_favorite_video_cache()], ['nuevo'])
+
+
+class AutoBackupTests(unittest.TestCase):
+    """Respaldo rotativo que se hace al arrancar la app."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self._original_name = db.DATABASE_NAME
+        db.DATABASE_NAME = os.path.join(self.tmp.name, 'subscriptions.db')
+        self.backup_dir = os.path.join(self.tmp.name, 'respaldos')
+
+    def tearDown(self):
+        db.DATABASE_NAME = self._original_name
+        self.tmp.cleanup()
+
+    def backups(self):
+        return sorted(os.listdir(self.backup_dir)) if os.path.isdir(self.backup_dir) else []
+
+    def test_no_database_no_backup(self):
+        self.assertIsNone(db.backup_database())
+        self.assertEqual(self.backups(), [])
+
+    def test_keeps_only_the_three_newest_and_skips_unchanged(self):
+        db.init_db()
+        for number in range(1, 5):
+            db.add_or_update_channel(f'c{number}', f'Canal {number}', None)
+            self.assertIsNotNone(db.backup_database(stamp=f'20260101-00000{number}'))
+        # Sin cambios: no hay copia nueva y no se borra ninguna
+        self.assertIsNone(db.backup_database(stamp='20260101-000009'))
+
+        self.assertEqual(self.backups(), [
+            'subscriptions-20260101-000002.db', 'subscriptions-20260101-000003.db', 'subscriptions-20260101-000004.db',
+        ])
+        newest = sqlite3.connect(os.path.join(self.backup_dir, self.backups()[-1]))
+        self.assertEqual(newest.execute('SELECT COUNT(*) FROM channels').fetchone()[0], 4)
+        newest.close()

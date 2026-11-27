@@ -124,6 +124,10 @@ Si ya tienes una instancia funcionando y quieres pasar todo a una instalación n
 
 > Consejo: copia estos archivos de forma segura y nunca los subas a repos públicos.
 
+### Respaldos automáticos
+
+Cada vez que arranca, la app copia `subscriptions.db` a la carpeta `respaldos/` y conserva las 3 copias más recientes (si la base no cambió, no hace otra copia). Para volver a una copia: detené la app y reemplazá `subscriptions.db` por el respaldo elegido.
+
 ### Proceso recomendado de migración
 
 1. Instala el proyecto nuevo siguiendo la sección **Instalación y Configuración**.

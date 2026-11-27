@@ -32,6 +32,7 @@ El sistema está diseñado para:
 - Administración global de tags: renombrar, fusionar (renombrar a un nombre existente) y borrar.
 - Asignación de **rating** por canal (1–5, o vacío).
 - Respaldo: exportar e importar tags, ratings y colores como JSON.
+- Respaldo automático de la base: al arrancar, antes de las migraciones, se copia `subscriptions.db` a `respaldos/` (API de respaldo de SQLite) y se conservan las 3 copias más recientes. Si la base no cambió desde el último respaldo, no se hace otra copia.
 
 ### 2.3 Exploración y filtrado
 - Filtros por tag con tres estados (incluir / excluir / neutro), combinación Y/O, filtro "sin tags".
