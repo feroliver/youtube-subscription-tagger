@@ -167,6 +167,7 @@
             }
 
             window.tagColors = result.tag_colors || window.tagColors;
+            window.uniqueTags = result.unique_tags || window.uniqueTags;
             channel.tags = result.tags || selectedTags;
             doneCount += 1;
             showStatus(`Guardado: ${channel.title} → ${channel.tags.join(', ')}`, 'success');
@@ -234,6 +235,9 @@
 
     saveButton.addEventListener('click', saveAndNext);
     skipButton.addEventListener('click', () => goTo(index + 1));
+
+    // Sugerencias de tags existentes mientras se escribe (se registra antes del manejador de Enter)
+    if (window.TagInput) TagInput.attach(inputEl, () => window.uniqueTags || []);
 
     inputEl.addEventListener('keydown', (event) => {
         if (event.key === 'Enter') {

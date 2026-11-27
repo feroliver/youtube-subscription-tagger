@@ -1,86 +1,48 @@
-<!DOCTYPE html>
-<html lang="es">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>YTT — {{ tab_title|default('Favoritos') }}</title>
-    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
-    <script>
-        (function () {
-            try {
-                var stored = localStorage.getItem('theme');
-                var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-                document.documentElement.setAttribute('data-theme', stored || (prefersDark ? 'dark' : 'light'));
-            } catch (e) {
-                document.documentElement.setAttribute('data-theme', 'light');
-            }
-        })();
-    </script>
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-</head>
-<body>
-    <header>
-        <h1>{{ page_title|default('Nuevos de favoritos (4★ y 5★)') }}</h1>
-        <a href="{{ url_for('index') }}" class="favorites-link-button">← Volver</a>
-        <button id="theme-toggle" type="button" aria-label="Cambiar tema claro/oscuro" title="Cambiar tema">
-            <svg class="theme-icon-moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.598 1.591a.749.749 0 0 1 .785-.175 7.001 7.001 0 1 1-8.967 8.967.75.75 0 0 1 .961-.96 5.5 5.5 0 0 0 7.046-7.046.75.75 0 0 1 .175-.786Zm1.616 1.945a7 7 0 0 1-7.678 7.678 5.499 5.499 0 1 0 7.678-7.678Z"/></svg>
-            <svg class="theme-icon-sun" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm0-1.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM8 0a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0V.75A.75.75 0 0 1 8 0Zm0 13a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 8 13ZM2.343 2.343a.75.75 0 0 1 1.061 0l1.06 1.061a.75.75 0 0 1-1.06 1.06l-1.06-1.06a.75.75 0 0 1 0-1.06Zm9.193 9.193a.75.75 0 0 1 1.06 0l1.061 1.06a.75.75 0 0 1-1.06 1.061l-1.061-1.06a.75.75 0 0 1 0-1.061ZM16 8a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 16 8ZM3 8a.75.75 0 0 1-.75.75H.75a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 3 8Zm10.657-5.657a.75.75 0 0 1 0 1.061l-1.061 1.06a.75.75 0 1 1-1.06-1.06l1.06-1.06a.75.75 0 0 1 1.061 0Zm-9.193 9.193a.75.75 0 0 1 0 1.06l-1.06 1.061a.75.75 0 1 1-1.061-1.06l1.06-1.061a.75.75 0 0 1 1.061 0Z"/></svg>
-        </button>
-        <p id="refresh-status">
-            Se encontraron <strong id="total-new-videos">{{ total_new_videos }}</strong> videos nuevos en <strong id="total-channels">{{ total_channels }}</strong> canales.
-            {% if last_check %}
-                Última verificación anterior: {{ last_check }}.
-            {% endif %}
-        </p>
-        {% if warning_message %}
-            <p class="error">{{ warning_message }}</p>
-        {% endif %}
-    </header>
+{% extends 'base.html' %}
+{% set active_page = 'favoritos' if mode == 'favorites' else 'news' %}
+{% block title %}{{ 'Favoritos' if mode == 'favorites' else 'News' }}{% endblock %}
 
-    <main class="favorites-page">
-        <section class="favorites-view-controls" aria-label="Agrupar y ordenar resultados">
-            <button type="button" class="favorites-view-button active" data-view="channel">Canal</button>
-            <button type="button" class="favorites-view-button" data-view="date_desc">Fecha descendente</button>
-            <button type="button" class="favorites-view-button" data-view="date_asc">Fecha ascendente</button>
-            {% if show_day_filters|default(true) %}
-            <button type="button" class="favorites-view-button" data-view="last_7_days">Últimos 7 días</button>
-            <button type="button" class="favorites-view-button" data-view="last_30_days">Últimos 30 días</button>
-            {% endif %}
-        </section>
-
-        <div id="favorites-results" data-empty-message="{{ empty_message|default('No hay videos nuevos para mostrar en este momento.') }}">
-            {% if videos_by_channel %}
-                {% for channel_title, videos in videos_by_channel.items() %}
-                    <section class="favorites-channel-group">
-                        <h2>{{ channel_title }} <span>({{ videos|length }})</span></h2>
-                        <ul class="favorites-video-list">
-                            {% for video in videos %}
-                                <li class="favorites-video-item">
-                                    <img src="{{ video.thumbnail_url if video.thumbnail_url else url_for('static', filename='placeholder.png') }}" alt="Miniatura de {{ video.title }}" class="favorites-thumbnail">
-                                    <div class="favorites-video-meta">
-                                        <a href="{{ video.video_url }}" target="_blank" rel="noopener noreferrer">{{ video.title }}</a>
-                                        <p>Publicado: {{ video.published_at }}</p>
-                                        {% if video.duration_text %}
-                                            <p>Duración: {{ video.duration_text }}</p>
-                                        {% endif %}
-                                    </div>
-                                </li>
-                            {% endfor %}
-                        </ul>
-                    </section>
-                {% endfor %}
-            {% else %}
-                <p>{{ empty_message|default('No hay videos nuevos para mostrar en este momento.') }}</p>
-            {% endif %}
+{% block body %}
+<main class="page favorites-page">
+    <div class="page-header">
+        <div>
+            <h1>{{ page_title }}</h1>
+            <p class="page-subtitle" id="videos-summary" aria-live="polite"></p>
         </div>
-    </main>
+        {% if mode == 'favorites' %}
+        <div class="page-actions">
+            <label class="checkbox-control"><input type="checkbox" id="show-seen-toggle"> Mostrar vistos</label>
+            <button type="button" class="btn" id="mark-all-seen-button">Marcar todo como visto</button>
+        </div>
+        {% endif %}
+    </div>
 
-    {% set ns = namespace(all_videos=[]) %}
-    {% for channel_title, channel_videos in videos_by_channel.items() %}
-        {% set ns.all_videos = ns.all_videos + channel_videos %}
-    {% endfor %}
-    <script id="favorites-videos-data" type="application/json" data-placeholder="{{ url_for('static', filename='placeholder.png') }}">{{ ns.all_videos|tojson }}</script>
-    <script src="{{ url_for('static', filename='favorites_new.js') }}"></script>
-    <script src="{{ url_for('static', filename='theme.js') }}"></script>
-</body>
-</html>
+    {% if mode == 'favorites' %}
+    <p class="update-status" id="update-status" role="status" hidden></p>
+    {% endif %}
+    {% if warning_message %}
+    <p class="notice notice-error" role="alert">{{ warning_message }}</p>
+    {% endif %}
+    {% if mode == 'favorites' %}
+    <p class="hint">Videos de los últimos {{ window_days }} días de tus canales con 4 y 5 estrellas. Al abrir un video queda marcado como visto; también podés marcarlos a mano.</p>
+    {% endif %}
+
+    <section class="favorites-view-controls" aria-label="Agrupar y ordenar">
+        <button type="button" class="favorites-view-button active" data-view="channel">Por canal</button>
+        <button type="button" class="favorites-view-button" data-view="date_desc">Más recientes</button>
+        <button type="button" class="favorites-view-button" data-view="date_asc">Más antiguos</button>
+        {% if mode == 'favorites' %}
+        <button type="button" class="favorites-view-button" data-view="last_7_days">Últimos 7 días</button>
+        {% endif %}
+    </section>
+
+    <div id="favorites-results" data-empty-message="{{ empty_message }}"></div>
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script id="favorites-videos-data" type="application/json"
+        data-mode="{{ mode }}"
+        data-placeholder="{{ url_for('static', filename='placeholder.svg') }}">{{ videos|tojson }}</script>
+<script src="{{ url_for('static', filename='favorites_new.js') }}"></script>
+{% endblock %}

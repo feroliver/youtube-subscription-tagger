@@ -2,11 +2,26 @@ import sqlite3
 import logging
 import json
 import os
+from contextlib import contextmanager
+from datetime import datetime, timezone
 
-DATABASE_NAME = 'subscriptions.db'
+# Se puede apuntar a otra base (por ejemplo una copia para pruebas) con la variable YTT_DATABASE
+DATABASE_NAME = os.environ.get('YTT_DATABASE', 'subscriptions.db')
 DEFAULT_TAG_COLOR = '#cccccc'
 
+# Paleta para los tags: la usa la interfaz y la asignación automática de colores
+TAG_PALETTE = ['#ffadad', '#ffd6a5', '#fdffb6', '#caffbf', '#9bf6ff', '#a0c4ff', '#bdb2ff', '#ffc6ff']
+
+# Solo los canales a los que seguís suscripto; los archivados quedan guardados aparte
+ACTIVE = "archived_at IS NULL"
+
+EXPORT_FORMAT_VERSION = 1
+
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+
+
+def _now_iso():
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
 
 
 def get_db_connection():
@@ -20,11 +35,56 @@ def get_db_connection():
         return None
 
 
+@contextmanager
+def _connect(action):
+    """Abre una conexión, hace commit si todo salió bien y la cierra siempre.
+
+    Si hay un error de SQLite lo registra con `action` como contexto y lo vuelve a lanzar.
+    """
+    conn = get_db_connection()
+    if conn is None:
+        raise sqlite3.OperationalError("No se pudo abrir la base de datos")
+    try:
+        yield conn
+        conn.commit()
+    except sqlite3.Error as e:
+        logging.error(f"Error {action}: {e}")
+        raise
+    finally:
+        conn.close()
+
+
+def _parse_tags(raw):
+    try:
+        tags = json.loads(raw or '[]')
+        return tags if isinstance(tags, list) else []
+    except (json.JSONDecodeError, TypeError):
+        return []
+
+
+def normalize_tags(tags):
+    """Saca espacios sobrantes y vacíos, elimina repetidos y ordena alfabéticamente."""
+    return sorted({tag.strip() for tag in tags if tag and tag.strip()})
+
+
+def _row_to_channel(row):
+    channel = dict(row)
+    channel['tags'] = _parse_tags(channel.get('tags'))
+    return channel
+
+
+def _ensure_column(cursor, table, column, ddl):
+    try:
+        cursor.execute(f"SELECT {column} FROM {table} LIMIT 1")
+    except sqlite3.OperationalError:
+        logging.info(f"Adding '{column}' column to existing '{table}' table.")
+        cursor.execute(ddl)
+
+
 def init_db():
     """Initializes the database and creates tables if they don't exist."""
-    conn = get_db_connection()
-    if conn:
-        try:
+    try:
+        with _connect("initializing database") as conn:
             cursor = conn.cursor()
             cursor.execute('''
                 CREATE TABLE IF NOT EXISTS channels (
@@ -60,254 +120,172 @@ def init_db():
                 )
             ''')
 
-            # Check and add rating column if it doesn't exist (for migrations)
-            try:
-                cursor.execute("SELECT rating FROM channels LIMIT 1")
-            except sqlite3.OperationalError:
-                logging.info("Adding 'rating' column to existing 'channels' table.")
-                cursor.execute("ALTER TABLE channels ADD COLUMN rating INTEGER DEFAULT NULL")
-
-            # Migración: fecha del último video y de la última consulta (depuración)
+            # Migraciones: columnas agregadas en versiones posteriores
             for column, ddl in (
+                ('rating', "ALTER TABLE channels ADD COLUMN rating INTEGER DEFAULT NULL"),
                 ('last_video_at', "ALTER TABLE channels ADD COLUMN last_video_at TEXT"),
                 ('last_checked_at', "ALTER TABLE channels ADD COLUMN last_checked_at TEXT"),
+                # Lista de videos subidos del canal: no cambia nunca, así no hay que pedirla cada vez
+                ('uploads_playlist_id', "ALTER TABLE channels ADD COLUMN uploads_playlist_id TEXT"),
+                # Cuándo apareció el canal en la app (NULL para los que ya estaban antes de la 0.3.0)
+                ('added_at', "ALTER TABLE channels ADD COLUMN added_at TEXT"),
+                # Cuándo te desuscribiste: el canal se archiva con sus tags y rating en vez de borrarse
+                ('archived_at', "ALTER TABLE channels ADD COLUMN archived_at TEXT"),
             ):
-                try:
-                    cursor.execute(f"SELECT {column} FROM channels LIMIT 1")
-                except sqlite3.OperationalError:
-                    logging.info(f"Adding '{column}' column to existing 'channels' table.")
-                    cursor.execute(ddl)
+                _ensure_column(cursor, 'channels', column, ddl)
 
-            # Migration for old favorite_video_cache without duration_text
-            try:
-                cursor.execute("SELECT duration_text FROM favorite_video_cache LIMIT 1")
-            except sqlite3.OperationalError:
-                logging.info("Adding 'duration_text' column to existing 'favorite_video_cache' table.")
-                cursor.execute("ALTER TABLE favorite_video_cache ADD COLUMN duration_text TEXT")
+            for column, ddl in (
+                ('duration_text', "ALTER TABLE favorite_video_cache ADD COLUMN duration_text TEXT"),
+                ('seen', "ALTER TABLE favorite_video_cache ADD COLUMN seen INTEGER NOT NULL DEFAULT 0"),
+            ):
+                _ensure_column(cursor, 'favorite_video_cache', column, ddl)
 
-            conn.commit()
-            logging.info("Database initialized successfully.")
-        except sqlite3.Error as e:
-            if "syntax error" in str(e):
-                logging.error(f"DATABASE SCHEMA SYNTAX ERROR: {e}")
-            else:
-                logging.error(f"Error initializing database table: {e}")
-        finally:
-            conn.close()
-    else:
-        logging.error("Could not get DB connection for initialization.")
+        logging.info("Database initialized successfully.")
+    except sqlite3.Error:
+        logging.error("Could not initialize the database.")
 
+
+# --- Canales ---------------------------------------------------------------
 
 def add_or_update_channel(channel_id, title, thumbnail_url):
-    """Adds a new channel or updates the title/thumbnail if it already exists. Preserves existing tags and rating."""
-    conn = get_db_connection()
-    if conn:
-        try:
-            cursor = conn.cursor()
-            cursor.execute('''
-                INSERT OR IGNORE INTO channels (channel_id, title, thumbnail_url, tags, rating)
-                VALUES (?, ?, ?, '[]', NULL)
-            ''', (channel_id, title, thumbnail_url))
-            cursor.execute('''
+    """Agrega un canal o actualiza nombre y miniatura. Conserva tags y rating.
+
+    Si el canal estaba archivado (te habías desuscripto y volviste), lo recupera.
+    """
+    try:
+        with _connect(f"adding/updating channel {channel_id}") as conn:
+            conn.execute('''
+                INSERT OR IGNORE INTO channels (channel_id, title, thumbnail_url, tags, rating, added_at)
+                VALUES (?, ?, ?, '[]', NULL, ?)
+            ''', (channel_id, title, thumbnail_url, _now_iso()))
+            conn.execute('''
                 UPDATE channels
-                SET title = ?, thumbnail_url = ?
+                SET title = ?, thumbnail_url = ?, archived_at = NULL
                 WHERE channel_id = ?
             ''', (title, thumbnail_url, channel_id))
-            conn.commit()
-        except sqlite3.Error as e:
-            logging.error(f"Error adding/updating channel {channel_id}: {e}")
-        finally:
-            conn.close()
+    except sqlite3.Error:
+        pass
 
 
 def update_channel_tags(channel_id, tags_list):
-    """Updates the tags for a specific channel."""
-    conn = get_db_connection()
-    success = False
-    if conn:
-        try:
-            unique_sorted_tags = sorted(list(set(tag.strip() for tag in tags_list if tag.strip())))
-            tags_json = json.dumps(unique_sorted_tags)
-            cursor = conn.cursor()
-            cursor.execute('''
-                UPDATE channels
-                SET tags = ?
-                WHERE channel_id = ?
-            ''', (tags_json, channel_id))
-            conn.commit()
-            logging.info(f"Updated tags for channel {channel_id}: {tags_json}")
-            success = True
-        except sqlite3.Error as e:
-            logging.error(f"Error updating tags for channel {channel_id}: {e}")
-        except json.JSONDecodeError as e:
-            logging.error(f"Error encoding tags for channel {channel_id}: {e}")
-        finally:
-            conn.close()
-    return success
+    """Guarda los tags de un canal y les asigna color a los tags nuevos."""
+    tags = normalize_tags(tags_list)
+    try:
+        with _connect(f"updating tags for channel {channel_id}") as conn:
+            conn.execute('UPDATE channels SET tags = ? WHERE channel_id = ?', (json.dumps(tags), channel_id))
+            _assign_missing_colors(conn, tags)
+        logging.info(f"Updated tags for channel {channel_id}: {tags}")
+        return True
+    except sqlite3.Error:
+        return False
+
+
+CHANNEL_COLUMNS = "channel_id, title, thumbnail_url, tags, rating, last_video_at, last_checked_at, added_at"
 
 
 def get_all_channels():
-    """Retrieves all channels from the database, ordered by rating (desc, NULLs last) then title."""
-    conn = get_db_connection()
-    channels = []
-    if conn:
-        try:
-            cursor = conn.cursor()
-            cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='channels';")
-            if cursor.fetchone():
-                cursor.execute('''
-                    SELECT channel_id, title, thumbnail_url, tags, rating
-                    FROM channels
-                    ORDER BY rating DESC NULLS LAST, title COLLATE NOCASE ASC
-                ''')
-                rows = cursor.fetchall()
-                for row in rows:
-                    channel_dict = dict(row)
-                    try:
-                        channel_dict['tags'] = json.loads(channel_dict.get('tags', '[]') or '[]')
-                    except json.JSONDecodeError:
-                        channel_dict['tags'] = []
-                    channel_dict['rating'] = channel_dict.get('rating') if channel_dict.get('rating') is not None else None
-                    channels.append(channel_dict)
-            else:
-                logging.warning("Table 'channels' does not exist yet.")
-
-        except sqlite3.Error as e:
-            logging.error(f"Error fetching all channels: {e}")
-        finally:
-            conn.close()
-    return channels
+    """Canales activos, ordenados por rating (desc, sin rating al final) y luego por nombre."""
+    try:
+        with _connect("fetching all channels") as conn:
+            rows = conn.execute(f'''
+                SELECT {CHANNEL_COLUMNS}
+                FROM channels
+                WHERE {ACTIVE}
+                ORDER BY rating DESC NULLS LAST, title COLLATE NOCASE ASC
+            ''').fetchall()
+        return [_row_to_channel(row) for row in rows]
+    except sqlite3.Error:
+        return []
 
 
 def get_favorite_channels(min_rating=4):
-    """Retrieves channels with rating >= min_rating."""
-    conn = get_db_connection()
-    favorites = []
-    if conn:
-        try:
-            cursor = conn.cursor()
-            cursor.execute('''
-                SELECT channel_id, title, thumbnail_url, rating
+    """Canales activos con rating >= min_rating, con su lista de videos subidos si se conoce."""
+    try:
+        with _connect("fetching favorite channels") as conn:
+            rows = conn.execute(f'''
+                SELECT channel_id, title, thumbnail_url, rating, uploads_playlist_id
                 FROM channels
-                WHERE rating >= ?
+                WHERE rating >= ? AND {ACTIVE}
                 ORDER BY rating DESC, title COLLATE NOCASE ASC
-            ''', (min_rating,))
-            favorites = [dict(row) for row in cursor.fetchall()]
-        except sqlite3.Error as e:
-            logging.error(f"Error fetching favorite channels: {e}")
-        finally:
-            conn.close()
-    return favorites
+            ''', (min_rating,)).fetchall()
+        return [dict(row) for row in rows]
+    except sqlite3.Error:
+        return []
 
 
 def get_channel(channel_id):
-    """Retrieves a single channel by id (avoids scanning the whole table)."""
-    conn = get_db_connection()
-    channel = None
-    if conn:
-        try:
-            cursor = conn.cursor()
-            cursor.execute(
-                """
-                SELECT channel_id, title, thumbnail_url, tags, rating
-                FROM channels
-                WHERE channel_id = ?
-                """,
+    """Un canal por id (activo o archivado), o None."""
+    try:
+        with _connect(f"fetching channel {channel_id}") as conn:
+            row = conn.execute(
+                f"SELECT {CHANNEL_COLUMNS}, archived_at FROM channels WHERE channel_id = ?",
                 (channel_id,)
-            )
-            row = cursor.fetchone()
-            if row:
-                channel = dict(row)
-                try:
-                    channel['tags'] = json.loads(channel.get('tags', '[]') or '[]')
-                except json.JSONDecodeError:
-                    channel['tags'] = []
-        except sqlite3.Error as e:
-            logging.error(f"Error fetching channel {channel_id}: {e}")
-        finally:
-            conn.close()
-    return channel
+            ).fetchone()
+        return _row_to_channel(row) if row else None
+    except sqlite3.Error:
+        return None
 
 
 def get_tag_usage_counts():
-    """Returns {tag: cantidad de canales que lo usan}, leyendo solo la columna tags."""
-    conn = get_db_connection()
+    """{tag: cantidad de canales activos que lo usan}."""
     counts = {}
-    if conn:
-        try:
-            cursor = conn.cursor()
-            cursor.execute('SELECT tags FROM channels')
-            for row in cursor.fetchall():
-                try:
-                    tags = json.loads(row['tags'] or '[]')
-                except json.JSONDecodeError:
-                    tags = []
-                for tag in tags:
-                    counts[tag] = counts.get(tag, 0) + 1
-        except sqlite3.Error as e:
-            logging.error(f"Error counting tag usage: {e}")
-        finally:
-            conn.close()
+    try:
+        with _connect("counting tag usage") as conn:
+            rows = conn.execute(f'SELECT tags FROM channels WHERE {ACTIVE}').fetchall()
+        for row in rows:
+            for tag in _parse_tags(row['tags']):
+                counts[tag] = counts.get(tag, 0) + 1
+    except sqlite3.Error:
+        pass
     return counts
 
 
 def get_untagged_channels():
-    """Retrieves channels without any tag, ordered by title."""
+    """Canales activos sin ningún tag, en el mismo orden que la lista principal."""
     return [channel for channel in get_all_channels() if not channel.get('tags')]
 
 
+def get_nav_counts():
+    """Números que muestra la barra de navegación, con una sola conexión."""
+    try:
+        with _connect("reading navigation counts") as conn:
+            untagged = conn.execute(
+                f"SELECT COUNT(1) FROM channels WHERE {ACTIVE} AND (tags IS NULL OR tags = '[]' OR tags = '')"
+            ).fetchone()[0]
+            unseen = conn.execute("SELECT COUNT(1) FROM favorite_video_cache WHERE seen = 0").fetchone()[0]
+        return {"untagged": untagged, "favorites_unseen": unseen}
+    except sqlite3.Error:
+        return {"untagged": 0, "favorites_unseen": 0}
+
+
 def get_channels_activity():
-    """Canales con su actividad conocida: último video y última consulta."""
-    conn = get_db_connection()
-    channels = []
-    if conn:
-        try:
-            cursor = conn.cursor()
-            cursor.execute(
-                """
+    """Canales activos con su actividad conocida: último video y última consulta."""
+    try:
+        with _connect("fetching channel activity") as conn:
+            rows = conn.execute(f'''
                 SELECT channel_id, title, thumbnail_url, tags, rating, last_video_at, last_checked_at
                 FROM channels
+                WHERE {ACTIVE}
                 ORDER BY last_video_at IS NULL, last_video_at ASC, title COLLATE NOCASE ASC
-                """
-            )
-            for row in cursor.fetchall():
-                channel = dict(row)
-                try:
-                    channel['tags'] = json.loads(channel.get('tags', '[]') or '[]')
-                except json.JSONDecodeError:
-                    channel['tags'] = []
-                channels.append(channel)
-        except sqlite3.Error as e:
-            logging.error(f"Error fetching channel activity: {e}")
-        finally:
-            conn.close()
-    return channels
+            ''').fetchall()
+        return [_row_to_channel(row) for row in rows]
+    except sqlite3.Error:
+        return []
 
 
 def update_channels_activity(rows):
     """Guarda [(channel_id, last_video_at, last_checked_at), ...] en un solo commit."""
     if not rows:
         return 0
-    conn = get_db_connection()
-    updated = 0
-    if conn:
-        try:
-            cursor = conn.cursor()
-            cursor.executemany(
-                """
-                UPDATE channels
-                SET last_video_at = ?, last_checked_at = ?
-                WHERE channel_id = ?
-                """,
+    try:
+        with _connect("updating channel activity") as conn:
+            conn.executemany(
+                "UPDATE channels SET last_video_at = ?, last_checked_at = ? WHERE channel_id = ?",
                 [(last_video_at, checked_at, channel_id) for channel_id, last_video_at, checked_at in rows]
             )
-            conn.commit()
-            updated = cursor.rowcount if cursor.rowcount and cursor.rowcount > 0 else len(rows)
-        except sqlite3.Error as e:
-            logging.error(f"Error updating channel activity: {e}")
-        finally:
-            conn.close()
-    return updated
+        return len(rows)
+    except sqlite3.Error:
+        return 0
 
 
 def get_last_activity_survey():
@@ -319,7 +297,7 @@ def set_last_activity_survey(timestamp_iso):
 
 
 def get_channels_by_tag(tag):
-    """Retrieves channels that have the given tag (case-insensitive), ordered by title."""
+    """Canales activos que tienen el tag (sin distinguir mayúsculas), ordenados por nombre."""
     wanted = (tag or '').strip().lower()
     if not wanted:
         return []
@@ -331,167 +309,323 @@ def get_channels_by_tag(tag):
 
 
 def get_unique_tags(channels=None):
-    """Retrieves a sorted list of all unique tags.
+    """Lista ordenada de los tags en uso.
 
-    Pass an already loaded list of channels to avoid reading the table again.
+    Se le puede pasar la lista de canales ya cargada para no volver a leer la tabla.
     """
     if channels is None:
-        return sorted(get_tag_usage_counts().keys())
+        return sorted(get_tag_usage_counts().keys(), key=str.lower)
     unique_tags = set()
     for channel in channels:
         unique_tags.update(channel.get('tags', []))
-    return sorted(unique_tags)
-
-
-def set_tag_color(tag, color):
-    """Guarda o actualiza el color para un tag específico."""
-    conn = get_db_connection()
-    success = False
-    if conn:
-        try:
-            cursor = conn.cursor()
-            cursor.execute('''
-                INSERT OR REPLACE INTO tag_colors (tag, color)
-                VALUES (?, ?)
-            ''', (tag, color))
-            conn.commit()
-            logging.info(f"Set color for tag '{tag}' to {color}")
-            success = True
-        except sqlite3.Error as e:
-            logging.error(f"Error setting color for tag {tag}: {e}")
-        finally:
-            conn.close()
-    return success
-
-
-def get_tag_colors():
-    """Recupera un diccionario con los colores asignados a cada tag."""
-    conn = get_db_connection()
-    colors = {}
-    if conn:
-        try:
-            cursor = conn.cursor()
-            cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='tag_colors';")
-            if cursor.fetchone():
-                cursor.execute('SELECT tag, color FROM tag_colors')
-                rows = cursor.fetchall()
-                for row in rows:
-                    colors[row['tag']] = row['color'] if row['color'] else DEFAULT_TAG_COLOR
-            else:
-                logging.warning("Table 'tag_colors' does not exist yet.")
-        except sqlite3.Error as e:
-            logging.error(f"Error fetching tag colors: {e}")
-        finally:
-            conn.close()
-    return colors
+    return sorted(unique_tags, key=str.lower)
 
 
 def get_all_channel_ids():
-    """Recupera un set con todos los channel_id de la base de datos."""
-    conn = get_db_connection()
-    channel_ids = set()
-    if conn:
-        try:
-            cursor = conn.cursor()
-            cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='channels';")
-            if cursor.fetchone():
-                cursor.execute('SELECT channel_id FROM channels')
-                rows = cursor.fetchall()
-                for row in rows:
-                    channel_ids.add(row['channel_id'])
-            else:
-                logging.warning("Table 'channels' does not exist for get_all_channel_ids.")
-        except sqlite3.Error as e:
-            logging.error(f"Error fetching all channel IDs: {e}")
-        finally:
-            conn.close()
-    return channel_ids
+    """Set con los channel_id de los canales activos."""
+    try:
+        with _connect("fetching active channel IDs") as conn:
+            return {row['channel_id'] for row in conn.execute(f'SELECT channel_id FROM channels WHERE {ACTIVE}')}
+    except sqlite3.Error:
+        return set()
 
 
-def delete_channel(channel_id):
-    """Elimina un canal específico de la base de datos."""
-    conn = get_db_connection()
-    success = False
-    if conn:
-        try:
-            cursor = conn.cursor()
-            cursor.execute('DELETE FROM channels WHERE channel_id = ?', (channel_id,))
-            conn.commit()
-            if cursor.rowcount > 0:
-                logging.info(f"Deleted channel with ID: {channel_id}")
-                success = True
-            else:
-                logging.warning(f"Attempted to delete channel ID {channel_id}, but it was not found.")
-                success = True
-        except sqlite3.Error as e:
-            logging.error(f"Error deleting channel {channel_id}: {e}")
-        finally:
-            conn.close()
-    return success
+def get_archived_channel_ids():
+    try:
+        with _connect("fetching archived channel IDs") as conn:
+            return {row['channel_id'] for row in conn.execute('SELECT channel_id FROM channels WHERE archived_at IS NOT NULL')}
+    except sqlite3.Error:
+        return set()
+
+
+def archive_channels(channel_ids, archived_at=None):
+    """Marca canales como archivados (te desuscribiste). Conservan tags y rating."""
+    channel_ids = list(channel_ids)
+    if not channel_ids:
+        return 0
+    archived_at = archived_at or _now_iso()
+    try:
+        with _connect("archiving channels") as conn:
+            conn.executemany(
+                "UPDATE channels SET archived_at = ? WHERE channel_id = ? AND archived_at IS NULL",
+                [(archived_at, channel_id) for channel_id in channel_ids]
+            )
+        return len(channel_ids)
+    except sqlite3.Error:
+        return 0
+
+
+def get_archived_channels():
+    """Canales archivados, el más recientemente archivado primero."""
+    try:
+        with _connect("fetching archived channels") as conn:
+            rows = conn.execute(f'''
+                SELECT {CHANNEL_COLUMNS}, archived_at
+                FROM channels
+                WHERE archived_at IS NOT NULL
+                ORDER BY archived_at DESC, title COLLATE NOCASE ASC
+            ''').fetchall()
+        return [_row_to_channel(row) for row in rows]
+    except sqlite3.Error:
+        return []
+
+
+def delete_archived_channel(channel_id):
+    """Borra definitivamente un canal, solo si está archivado. Devuelve True si lo borró."""
+    try:
+        with _connect(f"deleting archived channel {channel_id}") as conn:
+            cursor = conn.execute(
+                "DELETE FROM channels WHERE channel_id = ? AND archived_at IS NOT NULL", (channel_id,)
+            )
+            deleted = cursor.rowcount > 0
+        if deleted:
+            logging.info(f"Deleted archived channel {channel_id}")
+        return deleted
+    except sqlite3.Error:
+        return False
 
 
 def update_channel_rating(channel_id, rating):
-    """Updates the rating for a specific channel."""
-    conn = get_db_connection()
-    success = False
-    if conn:
-        try:
-            validated_rating = int(rating) if rating is not None and 1 <= int(rating) <= 5 else None
-
-            cursor = conn.cursor()
-            cursor.execute('''
-                UPDATE channels
-                SET rating = ?
-                WHERE channel_id = ?
-            ''', (validated_rating, channel_id))
-            conn.commit()
-            if cursor.rowcount > 0:
-                logging.info(f"Updated rating for channel {channel_id} to {validated_rating}")
-                success = True
-            else:
-                logging.warning(f"Attempted to update rating for channel {channel_id}, but it was not found.")
-                success = False
-        except (sqlite3.Error, ValueError) as e:
-            logging.error(f"Error updating rating for channel {channel_id}: {e}")
-        finally:
-            conn.close()
-    return success
-
-
-def set_app_state(key, value):
-    conn = get_db_connection()
-    if not conn:
+    """Guarda el rating (1 a 5) de un canal, o lo borra con None."""
+    try:
+        validated_rating = int(rating) if rating is not None and 1 <= int(rating) <= 5 else None
+    except (TypeError, ValueError):
         return False
     try:
-        cursor = conn.cursor()
-        cursor.execute('''
-            INSERT INTO app_state (key, value)
-            VALUES (?, ?)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        ''', (key, value))
-        conn.commit()
-        return True
-    except sqlite3.Error as e:
-        logging.error(f"Error setting app state for key {key}: {e}")
+        with _connect(f"updating rating for channel {channel_id}") as conn:
+            cursor = conn.execute('UPDATE channels SET rating = ? WHERE channel_id = ?', (validated_rating, channel_id))
+            found = cursor.rowcount > 0
+        if not found:
+            logging.warning(f"Attempted to update rating for channel {channel_id}, but it was not found.")
+        return found
+    except sqlite3.Error:
         return False
-    finally:
-        conn.close()
+
+
+def get_uploads_playlist_map(channel_ids):
+    """{channel_id: uploads_playlist_id} de los canales que ya lo tienen guardado."""
+    channel_ids = list(channel_ids)
+    if not channel_ids:
+        return {}
+    result = {}
+    try:
+        with _connect("reading uploads playlists") as conn:
+            for start in range(0, len(channel_ids), 500):
+                chunk = channel_ids[start:start + 500]
+                placeholders = ','.join('?' * len(chunk))
+                for row in conn.execute(
+                    f"SELECT channel_id, uploads_playlist_id FROM channels "
+                    f"WHERE channel_id IN ({placeholders}) AND uploads_playlist_id IS NOT NULL",
+                    chunk
+                ):
+                    result[row['channel_id']] = row['uploads_playlist_id']
+    except sqlite3.Error:
+        pass
+    return result
+
+
+def set_uploads_playlist_ids(playlists):
+    """Guarda {channel_id: uploads_playlist_id}."""
+    if not playlists:
+        return
+    try:
+        with _connect("saving uploads playlists") as conn:
+            conn.executemany(
+                "UPDATE channels SET uploads_playlist_id = ? WHERE channel_id = ?",
+                [(playlist_id, channel_id) for channel_id, playlist_id in playlists.items()]
+            )
+    except sqlite3.Error:
+        pass
+
+
+# --- Tags y colores --------------------------------------------------------
+
+def set_tag_color(tag, color):
+    """Guarda o actualiza el color de un tag."""
+    try:
+        with _connect(f"setting color for tag {tag}") as conn:
+            conn.execute('INSERT OR REPLACE INTO tag_colors (tag, color) VALUES (?, ?)', (tag, color))
+        logging.info(f"Set color for tag '{tag}' to {color}")
+        return True
+    except sqlite3.Error:
+        return False
+
+
+def get_tag_colors():
+    """Diccionario {tag: color}."""
+    try:
+        with _connect("fetching tag colors") as conn:
+            rows = conn.execute('SELECT tag, color FROM tag_colors').fetchall()
+        return {row['tag']: row['color'] or DEFAULT_TAG_COLOR for row in rows}
+    except sqlite3.Error:
+        return {}
+
+
+def _assign_missing_colors(conn, tags):
+    """Les da un color de la paleta a los tags que nunca tuvieron uno.
+
+    Elige el color menos usado, así los tags nuevos se distinguen entre sí.
+    Un tag que se reseteó a gris a propósito ya figura en tag_colors y no se toca.
+    """
+    if not tags:
+        return
+    existing = {row['tag']: row['color'] for row in conn.execute('SELECT tag, color FROM tag_colors')}
+    usage = {color: 0 for color in TAG_PALETTE}
+    for color in existing.values():
+        if color in usage:
+            usage[color] += 1
+    for tag in tags:
+        if tag in existing:
+            continue
+        color = min(TAG_PALETTE, key=lambda c: (usage[c], TAG_PALETTE.index(c)))
+        conn.execute('INSERT INTO tag_colors (tag, color) VALUES (?, ?)', (tag, color))
+        existing[tag] = color
+        usage[color] += 1
+
+
+def rename_tag(old_tag, new_tag):
+    """Renombra un tag en todos los canales (activos y archivados).
+
+    Si `new_tag` ya existe, los dos se fusionan. Devuelve la cantidad de canales cambiados,
+    o None si hubo un error.
+    """
+    old_tag = (old_tag or '').strip()
+    new_tag = (new_tag or '').strip()
+    if not old_tag or not new_tag or old_tag == new_tag:
+        return 0
+    try:
+        with _connect(f"renaming tag {old_tag} to {new_tag}") as conn:
+            changed = 0
+            for row in conn.execute('SELECT channel_id, tags FROM channels').fetchall():
+                tags = _parse_tags(row['tags'])
+                if old_tag not in tags:
+                    continue
+                updated = normalize_tags([new_tag if tag == old_tag else tag for tag in tags])
+                conn.execute('UPDATE channels SET tags = ? WHERE channel_id = ?', (json.dumps(updated), row['channel_id']))
+                changed += 1
+
+            # El nuevo nombre hereda el color del viejo, salvo que ya tuviera uno propio
+            old_color = conn.execute('SELECT color FROM tag_colors WHERE tag = ?', (old_tag,)).fetchone()
+            new_color = conn.execute('SELECT color FROM tag_colors WHERE tag = ?', (new_tag,)).fetchone()
+            if old_color and not new_color:
+                conn.execute('INSERT INTO tag_colors (tag, color) VALUES (?, ?)', (new_tag, old_color['color']))
+            conn.execute('DELETE FROM tag_colors WHERE tag = ?', (old_tag,))
+            _assign_missing_colors(conn, [new_tag])
+        logging.info(f"Renamed tag '{old_tag}' to '{new_tag}' in {changed} channels")
+        return changed
+    except sqlite3.Error:
+        return None
+
+
+def delete_tag(tag):
+    """Saca un tag de todos los canales y borra su color. Devuelve la cantidad de canales cambiados."""
+    tag = (tag or '').strip()
+    if not tag:
+        return 0
+    try:
+        with _connect(f"deleting tag {tag}") as conn:
+            changed = 0
+            for row in conn.execute('SELECT channel_id, tags FROM channels').fetchall():
+                tags = _parse_tags(row['tags'])
+                if tag not in tags:
+                    continue
+                conn.execute(
+                    'UPDATE channels SET tags = ? WHERE channel_id = ?',
+                    (json.dumps([t for t in tags if t != tag]), row['channel_id'])
+                )
+                changed += 1
+            conn.execute('DELETE FROM tag_colors WHERE tag = ?', (tag,))
+        logging.info(f"Deleted tag '{tag}' from {changed} channels")
+        return changed
+    except sqlite3.Error:
+        return None
+
+
+# --- Respaldo --------------------------------------------------------------
+
+def export_data():
+    """Todo lo que cargaste a mano (tags, ratings y colores), listo para guardar como JSON."""
+    with _connect("exporting data") as conn:
+        channels = [
+            {
+                "channel_id": row['channel_id'],
+                "title": row['title'],
+                "tags": _parse_tags(row['tags']),
+                "rating": row['rating'],
+                "archived": row['archived_at'] is not None,
+            }
+            for row in conn.execute(
+                'SELECT channel_id, title, tags, rating, archived_at FROM channels ORDER BY title COLLATE NOCASE'
+            )
+        ]
+        colors = {row['tag']: row['color'] for row in conn.execute('SELECT tag, color FROM tag_colors ORDER BY tag')}
+    return {
+        "app": "youtube-subscription-tagger",
+        "format_version": EXPORT_FORMAT_VERSION,
+        "exported_at": _now_iso(),
+        "channels": channels,
+        "tag_colors": colors,
+    }
+
+
+def import_data(data):
+    """Restaura tags, ratings y colores desde un respaldo hecho con export_data().
+
+    Solo toca los canales que ya existen en la base (activos o archivados); los demás se
+    cuentan como no encontrados. Para los encontrados, reemplaza tags y rating por los del
+    respaldo. Devuelve {"updated": n, "not_found": n, "colors": n}.
+    """
+    if not isinstance(data, dict) or not isinstance(data.get('channels'), list):
+        raise ValueError("El archivo no parece un respaldo de esta app.")
+
+    updated = not_found = colors = 0
+    with _connect("importing data") as conn:
+        known = {row['channel_id'] for row in conn.execute('SELECT channel_id FROM channels')}
+        for item in data['channels']:
+            if not isinstance(item, dict) or not item.get('channel_id'):
+                continue
+            if item['channel_id'] not in known:
+                not_found += 1
+                continue
+            tags = normalize_tags(str(tag) for tag in (item.get('tags') or []))
+            rating = item.get('rating')
+            if not (isinstance(rating, int) and 1 <= rating <= 5):
+                rating = None
+            conn.execute(
+                'UPDATE channels SET tags = ?, rating = ? WHERE channel_id = ?',
+                (json.dumps(tags), rating, item['channel_id'])
+            )
+            updated += 1
+        for tag, color in (data.get('tag_colors') or {}).items():
+            if isinstance(tag, str) and isinstance(color, str) and color.startswith('#') and len(color) in (4, 7):
+                conn.execute('INSERT OR REPLACE INTO tag_colors (tag, color) VALUES (?, ?)', (tag, color))
+                colors += 1
+    logging.info(f"Imported backup: {updated} channels updated, {not_found} not found, {colors} colors")
+    return {"updated": updated, "not_found": not_found, "colors": colors}
+
+
+# --- Estado de la app ------------------------------------------------------
+
+def set_app_state(key, value):
+    try:
+        with _connect(f"setting app state for key {key}") as conn:
+            conn.execute('''
+                INSERT INTO app_state (key, value)
+                VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            ''', (key, value))
+        return True
+    except sqlite3.Error:
+        return False
 
 
 def get_app_state(key, default_value=None):
-    conn = get_db_connection()
-    if not conn:
-        return default_value
     try:
-        cursor = conn.cursor()
-        cursor.execute('SELECT value FROM app_state WHERE key = ?', (key,))
-        row = cursor.fetchone()
+        with _connect(f"getting app state for key {key}") as conn:
+            row = conn.execute('SELECT value FROM app_state WHERE key = ?', (key,)).fetchone()
         return row['value'] if row else default_value
-    except sqlite3.Error as e:
-        logging.error(f"Error getting app state for key {key}: {e}")
+    except sqlite3.Error:
         return default_value
-    finally:
-        conn.close()
 
 
 def get_last_favorites_check():
@@ -502,72 +636,91 @@ def set_last_favorites_check(timestamp_iso):
     return set_app_state('favorites_last_check_at', timestamp_iso)
 
 
-def replace_favorite_video_cache(videos):
-    conn = get_db_connection()
-    if not conn:
-        return False
+# --- Videos de favoritos ---------------------------------------------------
+
+VIDEO_COLUMNS = "video_id, channel_id, channel_title, title, published_at, thumbnail_url, video_url, duration_text, seen"
+
+
+def add_favorite_videos(videos):
+    """Agrega videos al listado de favoritos. Los que ya estaban conservan su marca de visto."""
+    if not videos:
+        return 0
     try:
-        cursor = conn.cursor()
-        cursor.execute('DELETE FROM favorite_video_cache')
-        cursor.executemany('''
-            INSERT INTO favorite_video_cache (
-                video_id, channel_id, channel_title, title, published_at, thumbnail_url, video_url, duration_text
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ''', [
-            (
-                video.get('video_id'),
-                video.get('channel_id'),
-                video.get('channel_title'),
-                video.get('title'),
-                video.get('published_at'),
-                video.get('thumbnail_url'),
-                video.get('video_url'),
-                video.get('duration_text')
-            )
-            for video in videos
-        ])
-        conn.commit()
-        return True
-    except sqlite3.Error as e:
-        logging.error(f"Error replacing favorite video cache: {e}")
-        return False
-    finally:
-        conn.close()
+        with _connect("adding favorite videos") as conn:
+            conn.executemany('''
+                INSERT OR IGNORE INTO favorite_video_cache (
+                    video_id, channel_id, channel_title, title, published_at, thumbnail_url, video_url, duration_text, seen
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
+            ''', [
+                (
+                    video.get('video_id'), video.get('channel_id'), video.get('channel_title'), video.get('title'),
+                    video.get('published_at'), video.get('thumbnail_url'), video.get('video_url'), video.get('duration_text')
+                )
+                for video in videos if video.get('video_id') and video.get('published_at')
+            ])
+        return len(videos)
+    except sqlite3.Error:
+        return 0
+
+
+def prune_favorite_videos(older_than_iso, keep_channel_ids):
+    """Borra los videos más viejos que la ventana y los de canales que dejaron de ser favoritos."""
+    try:
+        with _connect("pruning favorite videos") as conn:
+            conn.execute('DELETE FROM favorite_video_cache WHERE published_at < ?', (older_than_iso,))
+            keep = list(keep_channel_ids)
+            if keep:
+                placeholders = ','.join('?' * len(keep))
+                conn.execute(f'DELETE FROM favorite_video_cache WHERE channel_id NOT IN ({placeholders})', keep)
+            else:
+                conn.execute('DELETE FROM favorite_video_cache')
+    except sqlite3.Error:
+        pass
 
 
 def get_favorite_video_cache():
-    conn = get_db_connection()
-    videos = []
-    if conn:
-        try:
-            cursor = conn.cursor()
-            cursor.execute('''
-                SELECT video_id, channel_id, channel_title, title, published_at, thumbnail_url, video_url, duration_text
+    """Todos los videos guardados de favoritos (vistos y sin ver)."""
+    try:
+        with _connect("reading favorite video cache") as conn:
+            rows = conn.execute(f'''
+                SELECT {VIDEO_COLUMNS}
                 FROM favorite_video_cache
                 ORDER BY channel_title COLLATE NOCASE ASC, published_at DESC
-            ''')
-            videos = [dict(row) for row in cursor.fetchall()]
-        except sqlite3.Error as e:
-            logging.error(f"Error reading favorite video cache: {e}")
-        finally:
-            conn.close()
-    return videos
+            ''').fetchall()
+        videos = [dict(row) for row in rows]
+        for video in videos:
+            video['seen'] = bool(video['seen'])
+        return videos
+    except sqlite3.Error:
+        return []
 
 
 def get_favorite_video_cache_count():
-    conn = get_db_connection()
-    count = 0
-    if conn:
-        try:
-            cursor = conn.cursor()
-            cursor.execute('SELECT COUNT(1) AS total FROM favorite_video_cache')
-            row = cursor.fetchone()
-            count = row['total'] if row else 0
-        except sqlite3.Error as e:
-            logging.error(f"Error reading favorite video cache count: {e}")
-        finally:
-            conn.close()
-    return count
+    """Cantidad de videos de favoritos sin ver."""
+    return get_nav_counts()["favorites_unseen"]
+
+
+def mark_videos_seen(video_ids, seen=True):
+    video_ids = list(video_ids)
+    if not video_ids:
+        return 0
+    try:
+        with _connect("marking videos as seen") as conn:
+            conn.executemany(
+                'UPDATE favorite_video_cache SET seen = ? WHERE video_id = ?',
+                [(1 if seen else 0, video_id) for video_id in video_ids]
+            )
+        return len(video_ids)
+    except sqlite3.Error:
+        return 0
+
+
+def mark_all_videos_seen():
+    try:
+        with _connect("marking all videos as seen") as conn:
+            return conn.execute('UPDATE favorite_video_cache SET seen = 1 WHERE seen = 0').rowcount
+    except sqlite3.Error:
+        return 0
 
 
 # Initialize the database when this module is imported

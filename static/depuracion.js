@@ -189,6 +189,7 @@
             const result = await response.json();
             if (!response.ok || !result.success) throw new Error(result.message || 'Error');
             window.tagColors = result.tag_colors || window.tagColors;
+            window.uniqueTags = result.unique_tags || window.uniqueTags;
             renderTags(cell, result.tags || []);
             flash(cell, true);
         } catch (error) {
@@ -209,8 +210,8 @@
         input.className = 'cleanup-tags-input';
         input.value = original;
         input.placeholder = 'tags separados por coma';
-        input.setAttribute('list', 'all-tags');
         cell.appendChild(input);
+        if (window.TagInput) TagInput.attach(input, () => window.uniqueTags || []);
         input.focus();
         input.select();
 
@@ -228,7 +229,8 @@
             if (event.key === 'Enter') { event.preventDefault(); close(true); }
             if (event.key === 'Escape') { event.preventDefault(); close(false); }
         });
-        input.addEventListener('blur', () => close(true));
+        // Espera un instante: un click en la lista de sugerencias no debe cerrar el editor
+        input.addEventListener('blur', () => setTimeout(() => close(true), 160));
     }
 
     table.addEventListener('click', (event) => {
@@ -242,5 +244,39 @@
 
         const tagsCell = event.target.closest('.cleanup-tags-cell');
         if (tagsCell) openTagEditor(tagsCell);
+    });
+})();
+
+// Borrar definitivamente un canal archivado (pide un segundo click para confirmar).
+(function () {
+    const table = document.getElementById('archived-table');
+    if (!table) return;
+
+    table.addEventListener('click', async (event) => {
+        const button = event.target.closest('.archived-delete');
+        if (!button) return;
+        if (!button.dataset.confirming) {
+            button.dataset.confirming = '1';
+            button.textContent = '¿Seguro? Click de nuevo';
+            setTimeout(() => {
+                if (button.isConnected) {
+                    delete button.dataset.confirming;
+                    button.textContent = 'Borrar';
+                }
+            }, 4000);
+            return;
+        }
+        const row = button.closest('tr');
+        button.disabled = true;
+        try {
+            const response = await fetch(`/api/canales/${encodeURIComponent(row.dataset.channelId)}/borrar`, { method: 'POST' });
+            const result = await response.json();
+            if (!response.ok || !result.success) throw new Error(result.message || 'Error');
+            row.remove();
+        } catch (error) {
+            console.error('No se pudo borrar el canal archivado', error);
+            button.disabled = false;
+            button.textContent = 'Error, reintentar';
+        }
     });
 })();

@@ -1,195 +1,130 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>YTT — Canales</title>
-    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
-    <script>
-        (function () {
-            try {
-                var stored = localStorage.getItem('theme');
-                var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-                document.documentElement.setAttribute('data-theme', stored || (prefersDark ? 'dark' : 'light'));
-            } catch (e) {
-                document.documentElement.setAttribute('data-theme', 'light');
-            }
-            try {
-                document.documentElement.setAttribute('data-view', localStorage.getItem('view-mode') || 'grid');
-            } catch (e) {
-                document.documentElement.setAttribute('data-view', 'grid');
-            }
-        })();
-    </script>
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-</head>
-<body>
-    <header>
-        <div class="header-title">
-            <h1>Canales Suscriptos de: {{ user_channel_title if user_channel_title else 'Ti' }}</h1>
-            <span class="version-badge">v{{ version }} · {{ release_date }}</span>
+{% extends 'base.html' %}
+{% set active_page = 'canales' %}
+{% block title %}Canales{% endblock %}
+
+{% block body %}
+<div class="container">
+    <aside class="filters" aria-label="Filtros">
+        <div class="filters-section-header">
+            <h2>Tags</h2>
+            <div class="filters-header-actions">
+                <div class="tag-match-toggle" id="tag-match-toggle" role="group" aria-label="Combinar tags" hidden>
+                    <button type="button" class="tag-match-option active" data-mode="y" title="Mostrar canales que tengan TODOS los tags elegidos">Y</button>
+                    <button type="button" class="tag-match-option" data-mode="o" title="Mostrar canales que tengan ALGUNO de los tags elegidos">O</button>
+                </div>
+                <button type="button" id="clear-tag-filters" class="filters-clear-button" hidden>Limpiar (<span id="tag-filter-count">0</span>)</button>
+            </div>
         </div>
-        <a href="https://www.youtube.com/" class="youtube-link-button" target="_blank" rel="noopener noreferrer" title="Abrir YouTube en una pestaña nueva">
-            <svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18"><path class="yt-logo-bg" d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2 31.3 31.3 0 0 0 0 12a31.3 31.3 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1A31.3 31.3 0 0 0 24 12a31.3 31.3 0 0 0-.5-5.8Z"/><path class="yt-logo-play" d="M9.6 15.6 15.8 12 9.6 8.4v7.2Z"/></svg>
-            YouTube
-        </a>
-        <a href="https://www.youtube.com/feed/history" class="youtube-link-button" target="_blank" rel="noopener noreferrer" title="Abrir el historial de YouTube en una pestaña nueva">
-            <svg viewBox="0 0 16 16" aria-hidden="true" width="16" height="16" fill="currentColor"><path d="M1.643 3.143 .427 1.927A.25.25 0 0 0 0 2.104V5.75c0 .138.112.25.25.25h3.646a.25.25 0 0 0 .177-.427L2.715 4.215a6.5 6.5 0 1 1-1.18 4.458.75.75 0 0 0-1.493.154 8.001 8.001 0 1 0 1.6-5.684Z"/><path d="M7.75 4a.75.75 0 0 1 .75.75v3.5h2.75a.75.75 0 0 1 0 1.5h-3.5a.75.75 0 0 1-.75-.75v-4.25A.75.75 0 0 1 7.75 4Z"/></svg>
-            Historial
-        </a>
-        <button id="refresh-button">Refresh from YouTube</button>
-        <a href="{{ url_for('favorites_new_videos') }}" class="favorites-link-button">
-            Nuevos de favoritos
-            <span class="favorites-count">{{ favorites_new_count }}</span>
-        </a>
-        <a href="{{ url_for('news_videos') }}" class="favorites-link-button" id="news-link-button" title="Videos de las últimas 48 horas de los canales con el tag news">
-            News
-            <span class="favorites-count is-loading" id="news-count" aria-live="polite">…</span>
-        </a>
-        <a href="{{ url_for('help_page') }}" class="help-button" aria-label="Instrucciones de uso" title="Instrucciones de uso">?</a>
-        <button id="theme-toggle" type="button" aria-label="Cambiar tema claro/oscuro" title="Cambiar tema">
-            <svg class="theme-icon-moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.598 1.591a.749.749 0 0 1 .785-.175 7.001 7.001 0 1 1-8.967 8.967.75.75 0 0 1 .961-.96 5.5 5.5 0 0 0 7.046-7.046.75.75 0 0 1 .175-.786Zm1.616 1.945a7 7 0 0 1-7.678 7.678 5.499 5.499 0 1 0 7.678-7.678Z"/></svg>
-            <svg class="theme-icon-sun" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm0-1.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM8 0a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0V.75A.75.75 0 0 1 8 0Zm0 13a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 8 13ZM2.343 2.343a.75.75 0 0 1 1.061 0l1.06 1.061a.75.75 0 0 1-1.06 1.06l-1.06-1.06a.75.75 0 0 1 0-1.06Zm9.193 9.193a.75.75 0 0 1 1.06 0l1.061 1.06a.75.75 0 0 1-1.06 1.061l-1.061-1.06a.75.75 0 0 1 0-1.061ZM16 8a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 16 8ZM3 8a.75.75 0 0 1-.75.75H.75a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 3 8Zm10.657-5.657a.75.75 0 0 1 0 1.061l-1.061 1.06a.75.75 0 1 1-1.06-1.06l1.06-1.06a.75.75 0 0 1 1.061 0Zm-9.193 9.193a.75.75 0 0 1 0 1.06l-1.06 1.061a.75.75 0 1 1-1.061-1.06l1.06-1.061a.75.75 0 0 1 1.061 0Z"/></svg>
-        </button>
-        <p id="refresh-status"></p>
-    </header>
+        <div id="tag-filter-list">
+            <button type="button" class="tag-filter tag-filter-special selected" data-tag="all" title="Mostrar todos los canales">Todos</button>
+            <button type="button" class="tag-filter tag-filter-special tag-filter-none" data-tag="sin-tags" title="Canales sin ningún tag">Sin tags</button>
+            {% for tag in unique_tags %}
+            {% set color = tag_colors.get(tag, DEFAULT_TAG_COLOR) %}
+            <button type="button" class="tag-filter" data-tag="{{ tag }}" style="background-color: {{ color }}; border-color: {{ color }};">{{ tag }}</button>
+            {% endfor %}
+        </div>
+        <p class="filters-hint">Click: incluir ✓ · otro click: excluir ✕ · otro más: quitar. Click derecho: excluir directo.</p>
 
-    <div class="container">
-        <aside class="filters">
-            <div class="filters-section-header">
-                <h2>Filter by Tag</h2>
-                <div class="filters-header-actions">
-                    <div class="tag-match-toggle" id="tag-match-toggle" role="group" aria-label="Combinar tags" hidden>
-                        <button type="button" class="tag-match-option active" data-mode="and" title="Mostrar canales que tengan TODOS los tags elegidos">Y</button>
-                        <button type="button" class="tag-match-option" data-mode="or" title="Mostrar canales que tengan ALGUNO de los tags elegidos">O</button>
+        <h2>Estrellas</h2>
+        <div id="rating-filter-list">
+            <button type="button" class="rating-filter selected" data-rating="any" title="Todas las calificaciones">Todas</button>
+            <button type="button" class="rating-filter" data-rating="0" title="Canales sin calificar">Sin calificar</button>
+            {% for i in range(5, 0, -1) %}
+            <button type="button" class="rating-filter" data-rating="{{ i }}" title="{{ i }} estrella{{ 's' if i > 1 }}">{{ i }}★</button>
+            {% endfor %}
+        </div>
+    </aside>
+
+    <main class="channel-list" id="channel-list">
+        <div class="page-header">
+            <div>
+                <h1>Canales de {{ user_channel_title or 'tu cuenta' }}</h1>
+                <p class="page-subtitle"><span id="channel-count">{{ channels|length }}</span> de {{ channels|length }} canales</p>
+            </div>
+            <div class="page-actions">
+                <button type="button" id="refresh-button" class="btn" title="Traer de YouTube las suscripciones nuevas y archivar las que ya no tenés">Actualizar desde YouTube</button>
+            </div>
+        </div>
+        <p id="refresh-status" role="status"></p>
+
+        <section id="new-channels-panel" class="new-channels-panel" aria-live="polite" hidden>
+            <div class="new-channels-panel-header">
+                <h2 class="new-channels-panel-title">Canales nuevos <span class="new-channels-count" id="new-channels-count">0</span></h2>
+                <div class="new-channels-panel-actions">
+                    <button type="button" id="new-channels-filter-button" class="new-channels-panel-button">Ver solo nuevos</button>
+                    <button type="button" id="new-channels-close-button" class="new-channels-close-button" aria-label="Cerrar lista de canales nuevos" title="Cerrar">✕</button>
+                </div>
+            </div>
+            <p class="new-channels-empty" id="new-channels-empty" hidden>No se agregaron canales nuevos en esta actualización.</p>
+            <ul class="new-channels-items" id="new-channels-items"></ul>
+        </section>
+
+        <div class="search-container">
+            <div class="input-with-clear">
+                <input type="search" id="channel-search" placeholder="Buscar canal o tag…   ( / )" class="channel-search" autocomplete="off" aria-label="Buscar canal o tag">
+                <button type="button" class="input-clear-button" aria-label="Borrar búsqueda" title="Borrar búsqueda (Esc)" hidden>✕</button>
+            </div>
+            <label class="sort-control">
+                <span>Ordenar</span>
+                <select id="sort-select" aria-label="Ordenar canales">
+                    <option value="estrellas">Estrellas</option>
+                    <option value="nombre">Nombre (A–Z)</option>
+                    <option value="activos">Último video: más reciente</option>
+                    <option value="inactivos">Último video: más antiguo</option>
+                    <option value="recientes">Agregados recientemente</option>
+                </select>
+            </label>
+            <div class="view-toggle" role="group" aria-label="Modo de vista">
+                <button type="button" class="view-toggle-button" data-view-target="grid" aria-label="Vista en tarjetas" title="Vista en tarjetas">
+                    <svg viewBox="0 0 16 16" aria-hidden="true" width="16" height="16" fill="currentColor"><path d="M1.75 1h5.5c.414 0 .75.336.75.75v5.5a.75.75 0 0 1-.75.75h-5.5A.75.75 0 0 1 1 7.25v-5.5C1 1.336 1.336 1 1.75 1Zm6.75 5.5v-4h-6v4h6Zm.25 1.75h5.5c.414 0 .75.336.75.75v5.5a.75.75 0 0 1-.75.75h-5.5a.75.75 0 0 1-.75-.75v-5.5c0-.414.336-.75.75-.75Zm6.5 5.5v-4h-6v4h6ZM1.75 8.25h5.5c.414 0 .75.336.75.75v5.5a.75.75 0 0 1-.75.75h-5.5a.75.75 0 0 1-.75-.75v-5.5c0-.414.336-.75.75-.75ZM8 14v-4H2v4h6Zm.5-12.25v5.5c0 .414.336.75.75.75h5.5a.75.75 0 0 0 .75-.75v-5.5a.75.75 0 0 0-.75-.75h-5.5a.75.75 0 0 0-.75.75Zm6 5v-4h-6v4h6Z"/></svg>
+                </button>
+                <button type="button" class="view-toggle-button" data-view-target="list" aria-label="Vista en lista" title="Vista en lista">
+                    <svg viewBox="0 0 16 16" aria-hidden="true" width="16" height="16" fill="currentColor"><path d="M2 4a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm0 5a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm1 4a1 1 0 1 0-2 0 1 1 0 0 0 2 0Zm2.75-9.5a.75.75 0 0 1 .75-.75h8a.75.75 0 0 1 0 1.5h-8a.75.75 0 0 1-.75-.75Zm.75 4.25a.75.75 0 0 0 0 1.5h8a.75.75 0 0 0 0-1.5h-8Zm0 5a.75.75 0 0 0 0 1.5h8a.75.75 0 0 0 0-1.5h-8Z"/></svg>
+                </button>
+            </div>
+        </div>
+
+        <div id="channels-container">
+            {% for channel in channels %}
+            {% set rating = channel.rating or 0 %}
+            <article class="channel-card" data-channel-id="{{ channel.channel_id }}" data-tags='{{ channel.tags|tojson }}' data-rating="{{ rating }}" data-title="{{ channel.title|lower }}" data-last-video="{{ channel.last_video_at or '' }}" data-added="{{ channel.added_at or '' }}" data-order="{{ loop.index0 }}">
+                <img src="{{ channel.thumbnail_url or url_for('static', filename='placeholder.svg') }}" alt="" class="thumbnail" loading="lazy" decoding="async">
+                <div class="channel-info">
+                    <h3><a href="https://www.youtube.com/channel/{{ channel.channel_id }}" target="_blank" rel="noopener noreferrer" title="Abrir el canal en YouTube">{{ channel.title }}</a></h3>
+                    <div class="rating-stars" data-channel-id="{{ channel.channel_id }}">
+                        {% for i in range(1, 6) %}<span class="star{{ ' filled' if i <= rating }}" data-value="{{ i }}" title="{{ i }} estrella{{ 's' if i > 1 }}">★</span>{% endfor %}
+                        <span class="clear-rating" title="Quitar calificación"{{ ' hidden' if not rating }}>✕</span>
                     </div>
-                    <button type="button" id="clear-tag-filters" class="filters-clear-button" hidden>Limpiar (<span id="tag-filter-count">0</span>)</button>
-                </div>
-            </div>
-            <div id="tag-filter-list">
-                <button class="tag-filter selected" data-tag="all" title="Mostrar todos" style="background-color: #e0e0e0; border-color: #e0e0e0;">Show All</button>
-                <button class="tag-filter" data-tag="no-tag" title="Canales sin tags" style="background-color: #ff6b6b; border-color: #ff6b6b;">No Tags</button>
-                {% for tag in unique_tags %}
-                    {% set color = tag_colors.get(tag, DEFAULT_TAG_COLOR) %}
-                    <button class="tag-filter" data-tag="{{ tag }}" title="{{ tag }}" style="background-color: {{ color }}; border-color: {{ color }};">
-                        {{ tag }}
-                    </button>
-                {% endfor %}
-            </div>
-            <p class="filters-hint">Click para incluir, otro click para excluir, uno más para quitar.</p>
-
-            <h2>Filter by Rating</h2>
-            <div id="rating-filter-list">
-                <button type="button" class="rating-filter selected" data-rating="any" title="Mostrar todos los ratings">Todas</button>
-                <button type="button" class="rating-filter" data-rating="0" title="Sin rating">—</button>
-                <button type="button" class="rating-filter" data-rating="1" title="1 estrella">1★</button>
-                <button type="button" class="rating-filter" data-rating="2" title="2 estrellas">2★</button>
-                <button type="button" class="rating-filter" data-rating="3" title="3 estrellas">3★</button>
-                <button type="button" class="rating-filter" data-rating="4" title="4 estrellas">4★</button>
-                <button type="button" class="rating-filter" data-rating="5" title="5 estrellas">5★</button>
-            </div>
-
-            <a href="{{ url_for('edit_tags') }}" class="edit-tags-link">
-                <svg viewBox="0 0 16 16" aria-hidden="true" width="14" height="14" fill="currentColor"><path d="M11.013 1.427a1.75 1.75 0 0 1 2.474 0l1.086 1.086a1.75 1.75 0 0 1 0 2.474l-8.61 8.61c-.21.21-.47.364-.756.445l-3.251.93a.75.75 0 0 1-.927-.928l.929-3.25c.081-.286.235-.547.445-.758l8.61-8.61Zm.176 4.823L9.75 4.81l-6.286 6.287a.253.253 0 0 0-.064.108l-.558 1.953 1.953-.558a.253.253 0 0 0 .108-.064Zm1.238-3.763a.25.25 0 0 0-.354 0L10.811 3.75l1.439 1.44 1.263-1.263a.25.25 0 0 0 0-.354Z"/></svg>
-                Editar tags
-            </a>
-            <a href="{{ url_for('tag_pending') }}" class="edit-tags-link tag-pending-link" title="Taguear de a uno los canales que todavía no tienen ningún tag">
-                <svg viewBox="0 0 16 16" aria-hidden="true" width="14" height="14" fill="currentColor"><path d="M1 7.775V2.75C1 1.784 1.784 1 2.75 1h5.025c.464 0 .91.184 1.238.513l6.25 6.25a1.75 1.75 0 0 1 0 2.474l-5.026 5.026a1.75 1.75 0 0 1-2.474 0l-6.25-6.25A1.752 1.752 0 0 1 1 7.775Zm1.5 0c0 .066.026.13.073.177l6.25 6.25a.25.25 0 0 0 .354 0l5.025-5.025a.25.25 0 0 0 0-.354l-6.25-6.25a.25.25 0 0 0-.177-.073H2.75a.25.25 0 0 0-.25.25ZM6 5a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z"/></svg>
-                Taguear pendientes
-                <span class="tag-pending-count">{{ untagged_count }}</span>
-            </a>
-            <a href="{{ url_for('cleanup_page') }}" class="edit-tags-link tag-pending-link" title="Buscar canales que no publican hace meses para desuscribirte">
-                <svg viewBox="0 0 16 16" aria-hidden="true" width="14" height="14" fill="currentColor"><path d="M11 1.75V3h2.25a.75.75 0 0 1 0 1.5H2.75a.75.75 0 0 1 0-1.5H5V1.75C5 .784 5.784 0 6.75 0h2.5C10.216 0 11 .784 11 1.75ZM4.496 6.675l.66 6.6a.25.25 0 0 0 .249.225h5.19a.25.25 0 0 0 .249-.225l.66-6.6a.75.75 0 0 1 1.492.149l-.66 6.6A1.748 1.748 0 0 1 10.595 15h-5.19a1.75 1.75 0 0 1-1.741-1.575l-.66-6.6a.75.75 0 1 1 1.492-.15ZM6.5 1.75V3h3V1.75a.25.25 0 0 0-.25-.25h-2.5a.25.25 0 0 0-.25.25Z"/></svg>
-                Depuración
-            </a>
-        </aside>
-
-        <main class="channel-list" id="channel-list">
-            <section id="new-channels-panel" class="new-channels-panel" aria-live="polite" hidden>
-                <div class="new-channels-panel-header">
-                    <h2 class="new-channels-panel-title">Canales nuevos <span class="new-channels-count" id="new-channels-count">0</span></h2>
-                    <div class="new-channels-panel-actions">
-                        <button type="button" id="new-channels-filter-button" class="new-channels-panel-button">Ver solo nuevos</button>
-                        <button type="button" id="new-channels-close-button" class="new-channels-close-button" aria-label="Cerrar lista de canales nuevos" title="Cerrar">
-                            <svg viewBox="0 0 16 16" aria-hidden="true" width="14" height="14" fill="currentColor"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"/></svg>
-                        </button>
+                    {% if channel.last_video_at %}
+                    <p class="channel-meta" title="Último video: {{ channel.last_video_at[:10] }}">Último video {{ channel.last_video_at|hace }}</p>
+                    {% endif %}
+                    <div class="card-tags">
+                        {% for tag in channel.tags %}
+                        <span class="tag-chip" style="background-color: {{ tag_colors.get(tag, DEFAULT_TAG_COLOR) }};" data-tag="{{ tag }}">{{ tag }}<button type="button" class="tag-chip-remove" title="Quitar «{{ tag }}»" aria-label="Quitar {{ tag }}">×</button></span>
+                        {% endfor %}
+                        <button type="button" class="tag-add-button" title="Agregar tags">+ tag</button>
                     </div>
                 </div>
-                <p class="new-channels-empty" id="new-channels-empty" hidden>No se agregaron canales nuevos en este refresh.</p>
-                <ul class="new-channels-items" id="new-channels-items"></ul>
-            </section>
-            <h2>Channels (<span id="channel-count">{{ channels|length }}</span>)</h2>
-            <div class="search-container">
-                <div class="input-with-clear">
-                    <input type="text" id="channel-search" placeholder="Search channels..." class="channel-search">
-                    <button type="button" class="input-clear-button" aria-label="Borrar búsqueda" title="Borrar búsqueda" hidden>
-                        <svg viewBox="0 0 16 16" aria-hidden="true" width="14" height="14" fill="currentColor"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"/></svg>
-                    </button>
-                </div>
-                <div class="view-toggle" role="group" aria-label="Modo de vista">
-                    <button type="button" class="view-toggle-button" data-view-target="grid" aria-label="Vista en tarjetas" title="Vista en tarjetas">
-                        <svg viewBox="0 0 16 16" aria-hidden="true" width="16" height="16" fill="currentColor"><path d="M1.75 1h5.5c.414 0 .75.336.75.75v5.5a.75.75 0 0 1-.75.75h-5.5A.75.75 0 0 1 1 7.25v-5.5C1 1.336 1.336 1 1.75 1Zm6.75 5.5v-4h-6v4h6Zm.25 1.75h5.5c.414 0 .75.336.75.75v5.5a.75.75 0 0 1-.75.75h-5.5a.75.75 0 0 1-.75-.75v-5.5c0-.414.336-.75.75-.75Zm6.5 5.5v-4h-6v4h6ZM1.75 8.25h5.5c.414 0 .75.336.75.75v5.5a.75.75 0 0 1-.75.75h-5.5a.75.75 0 0 1-.75-.75v-5.5c0-.414.336-.75.75-.75ZM8 14v-4H2v4h6Zm.5-12.25v5.5c0 .414.336.75.75.75h5.5a.75.75 0 0 0 .75-.75v-5.5a.75.75 0 0 0-.75-.75h-5.5a.75.75 0 0 0-.75.75Zm6 5v-4h-6v4h6Z"/></svg>
-                    </button>
-                    <button type="button" class="view-toggle-button" data-view-target="list" aria-label="Vista en lista" title="Vista en lista">
-                        <svg viewBox="0 0 16 16" aria-hidden="true" width="16" height="16" fill="currentColor"><path d="M2 4a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm0 5a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm1 4a1 1 0 1 0-2 0 1 1 0 0 0 2 0Zm2.75-9.5a.75.75 0 0 1 .75-.75h8a.75.75 0 0 1 0 1.5h-8a.75.75 0 0 1-.75-.75Zm.75 4.25a.75.75 0 0 0 0 1.5h8a.75.75 0 0 0 0-1.5h-8Zm0 5a.75.75 0 0 0 0 1.5h8a.75.75 0 0 0 0-1.5h-8Z"/></svg>
-                    </button>
-                </div>
-            </div>
-            <div id="channels-container">
-                {% if channels %}
-                    {% for channel in channels %}
-                    {% set current_rating = channel.rating if channel.rating is not none else 0 %}
-                    <div class="channel-card" data-channel-id="{{ channel.channel_id }}" data-tags='{{ channel.tags|tojson|safe }}' data-rating="{{ current_rating }}">
-                        <img src="{{ channel.thumbnail_url if channel.thumbnail_url else url_for('static', filename='placeholder.png') }}" alt="{{ channel.title }} thumbnail" class="thumbnail" loading="lazy" decoding="async">
-                        <div class="channel-info">
-                            <h3>
-                                <a href="https://www.youtube.com/channel/{{ channel.channel_id }}" target="_blank" rel="noopener noreferrer" title="Visit channel on YouTube">
-                                    {{ channel.title }}
-                                </a>
-                            </h3>
-                            <div class="rating-stars" data-channel-id="{{ channel.channel_id }}">
-                                {# current_rating ya está definido a nivel del card #}
-                                {% for i in range(1, 6) %}
-                                    <span class="star {% if i <= current_rating %}filled{% endif %}" data-value="{{ i }}">&#9733;</span>
-                                {% endfor %}
-                                {% if current_rating > 0 %}
-                                    <span class="clear-rating" title="Clear rating">&#10006;</span> {# Simple X to clear #}
-                                {% endif %}
-                            </div>
-                            <div class="current-tags" id="tags-{{ channel.channel_id }}">
-                                {% for tag in channel.tags %}
-                                    {% set color = tag_colors.get(tag, DEFAULT_TAG_COLOR) %}
-                                    <span class="tag-display" style="background-color: {{ color }};">
-                                        {{ tag }}
-                                    </span>
-                                {% endfor %}
-                            </div>
-                            <div class="tag-input-section">
-                                <input type="text"
-                                       id="input-{{ channel.channel_id }}"
-                                       placeholder="Add tags (comma-separated)"
-                                       value="{{ channel.tags|join(', ') }}">
-                                <button class="save-tags-button" data-channel-id="{{ channel.channel_id }}">Save Tags</button>
-                                <span class="status-message" id="status-{{ channel.channel_id }}"></span>
-                            </div>
-                        </div>
-                    </div>
-                    {% endfor %}
-                {% else %}
-                    <p>No subscriptions found or loaded yet. Try refreshing.</p>
-                {% endif %}
-            </div>
-        </main>
-    </div>
+            </article>
+            {% else %}
+            <p class="empty-state">Todavía no hay canales. Apretá «Actualizar desde YouTube».</p>
+            {% endfor %}
+        </div>
+        <p class="empty-state" id="no-results" hidden>
+            Ningún canal coincide con los filtros.
+            <button type="button" class="btn btn-small" id="reset-filters-button">Quitar filtros</button>
+        </p>
+    </main>
+</div>
+{% endblock %}
 
-    <script>
-        window.tagColors = {{ tag_colors|tojson|safe }};
-        window.uniqueTags = {{ unique_tags|tojson|safe }};
-        window.DEFAULT_TAG_COLOR = '{{ DEFAULT_TAG_COLOR }}';
-    </script>
-    <script src="{{ url_for('static', filename='script.js') }}"></script>
-    <script src="{{ url_for('static', filename='theme.js') }}"></script>
-    <script src="{{ url_for('static', filename='view_mode.js') }}"></script>
-    <script src="{{ url_for('static', filename='news_count.js') }}"></script>
-</body>
-</html>
+{% block scripts %}
+<script>
+    window.tagColors = {{ tag_colors|tojson }};
+    window.uniqueTags = {{ unique_tags|tojson }};
+    window.DEFAULT_TAG_COLOR = '{{ DEFAULT_TAG_COLOR }}';
+</script>
+<script src="{{ url_for('static', filename='tag_input.js') }}"></script>
+<script src="{{ url_for('static', filename='script.js') }}"></script>
+<script src="{{ url_for('static', filename='view_mode.js') }}"></script>
+{% endblock %}

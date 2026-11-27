@@ -21,32 +21,32 @@ El sistema está diseñado para:
 - Refresco manual que:
   - agrega canales nuevos,
   - actualiza metadatos de canales existentes,
-  - elimina de la base canales que ya no están en YouTube del usuario.
+  - **archiva** (no borra) los canales que ya no están en YouTube del usuario, conservando tags y rating,
+  - recupera con todos sus datos los canales archivados a los que el usuario se volvió a suscribir.
+- Si YouTube no entrega la lista completa, el refresco se cancela sin cambiar nada.
 
 ### 2.2 Enriquecimiento local por canal
-- Asignación de **tags múltiples** por canal (entrada separada por comas).
+- Asignación de **tags múltiples** por canal.
 - Normalización de tags (trim, deduplicación, orden).
-- Asignación de **color por tag** (catálogo global, persistente).
+- Asignación de **color por tag** (catálogo global, persistente). Los tags nuevos reciben automáticamente el color menos usado de la paleta.
+- Administración global de tags: renombrar, fusionar (renombrar a un nombre existente) y borrar.
 - Asignación de **rating** por canal (1–5, o vacío).
+- Respaldo: exportar e importar tags, ratings y colores como JSON.
 
 ### 2.3 Exploración y filtrado
-- Filtros por:
-  - tag específico,
-  - sin tags,
-  - múltiples tags simultáneos (intersección lógica),
-  - canales “nuevos” detectados tras refresh,
-  - búsqueda por texto (título y tags).
+- Filtros por tag con tres estados (incluir / excluir / neutro), combinación Y/O, filtro "sin tags".
+- Filtro por rating (uno o varios valores, o "sin calificar").
+- Búsqueda por texto (título y tags).
+- Orden: estrellas, nombre, último video (más reciente / más antiguo), agregados recientemente.
+- Filtros, búsqueda y orden se reflejan en la URL (`?tags=…&sin=…&modo=o&estrellas=…&q=…&orden=…`).
+- Canales "nuevos" detectados tras un refresco.
 
 ### 2.4 Vista de “Nuevos de favoritos”
 - Selecciona canales con rating >= 4.
-- Consulta videos nuevos desde última verificación registrada.
-- Muestra agrupaciones/orden alternativos:
-  - por canal,
-  - fecha descendente,
-  - fecha ascendente,
-  - últimos 7 días,
-  - últimos 30 días.
-- Usa caché local para resiliencia ante fallos de API.
+- Guarda los videos de los últimos 30 días, cada uno con marca de **visto**.
+- La página se muestra al instante con lo guardado; los videos nuevos se buscan en segundo plano (`POST /api/favoritos/actualizar`), solo los posteriores a la última consulta.
+- Abrir un video lo marca como visto; también se puede marcar a mano o "todo como visto".
+- Agrupaciones/orden: por canal, fecha descendente, fecha ascendente, últimos 7 días.
 
 ---
 
@@ -94,8 +94,12 @@ El sistema está diseñado para:
 - `channel_id` (PK)
 - `title`
 - `thumbnail_url`
-- `tags` (lista serializada)
+- `tags` (lista serializada como JSON)
 - `rating` (nullable, 1–5)
+- `last_video_at`, `last_checked_at` (relevamiento de actividad)
+- `uploads_playlist_id` (lista de videos subidos; no cambia, se guarda para ahorrar consultas)
+- `added_at` (cuándo apareció en la app; NULL para canales anteriores a la 0.3.0)
+- `archived_at` (NULL = activo; con fecha = el usuario se desuscribió)
 
 ### 5.2 Entidad TagColor
 - `tag` (PK)
@@ -105,20 +109,14 @@ El sistema está diseñado para:
 - `key` (PK)
 - `value`
 
-Uso principal:
-- `favorites_last_check_at`: marca de tiempo ISO de la última consulta de nuevos favoritos.
+Claves usadas: `favorites_last_check_at`, `activity_last_survey_at`, `my_channel_title`.
 
 ### 5.4 Entidad FavoriteVideoCache
 - `video_id` (PK)
-- `channel_id`
-- `channel_title`
-- `title`
-- `published_at`
-- `thumbnail_url`
-- `video_url`
-- `duration_text`
+- `channel_id`, `channel_title`, `title`, `published_at`, `thumbnail_url`, `video_url`, `duration_text`
+- `seen` (0/1)
 
-Objetivo: conservar el último snapshot utilizable de videos nuevos de favoritos.
+Objetivo: los videos de favoritos de la ventana de 30 días, con su marca de visto.
 
 ---
 
@@ -150,11 +148,11 @@ Objetivo: conservar el último snapshot utilizable de videos nuevos de favoritos
 4. Si DB está vacía, ejecuta importación inicial de suscripciones.
 
 ### 7.2 Refresh de suscripciones
-1. Descarga suscripciones actuales desde YouTube.
-2. Compara IDs API vs IDs DB.
-3. Elimina IDs ausentes en API.
-4. Inserta/actualiza todas las suscripciones obtenidas.
-5. Retorna estado actualizado para repintado cliente.
+1. Descarga suscripciones actuales desde YouTube. Si la lista no se pudo obtener completa, se cancela.
+2. Compara IDs API vs IDs activos y archivados en la DB.
+3. Archiva los activos ausentes en la API.
+4. Inserta/actualiza todas las suscripciones obtenidas (las archivadas que volvieron se desarchivan).
+5. Devuelve los IDs nuevos y recuperados; el cliente recarga la página y muestra el panel de canales nuevos.
 
 ### 7.3 Gestión de tags
 - Entrada tipo texto CSV.
@@ -182,70 +180,48 @@ Objetivo: conservar el último snapshot utilizable de videos nuevos de favoritos
 - Reordenamiento natural del listado por rating descendente y luego título.
 
 ### 7.6 Nuevos videos en favoritos
-1. Obtiene canales con rating >= 4.
-2. Lee timestamp de última verificación.
-3. Para cada canal favorito:
-   - obtiene uploads playlist,
-   - lista videos recientes (límite de páginas),
-   - filtra por `published_after`.
-4. Enriquece duración de videos en lotes.
-5. Si todo OK: reemplaza caché y actualiza timestamp.
-6. Si falla API: usa caché local y muestra warning.
+1. Obtiene canales activos con rating >= 4.
+2. Borra los videos guardados fuera de la ventana de 30 días o de canales que dejaron de ser favoritos.
+3. Si la última consulta fue hace menos de 60 s (y no se fuerza), no consulta YouTube.
+4. Pide la lista de videos subidos de los canales que no la tienen guardada (de a 50 por consulta).
+5. Consulta los canales en paralelo, deteniendo la paginación al aparecer un video anterior a la última consulta.
+6. Pide las duraciones en lotes de 50 y agrega los videos nuevos (los existentes conservan su marca de visto).
+7. Si todo salió bien, actualiza el timestamp; si falló algún canal, devuelve un aviso y no lo actualiza.
 
 ---
 
 ## 8) Contratos de interfaz (API interna)
 
-### 8.1 `POST /refresh_from_youtube`
-- **Objetivo:** sincronizar suscripciones con YouTube.
-- **Salida:**
-  - `success`,
-  - mensaje de resultado,
-  - canales actualizados,
-  - tags únicos,
-  - colores,
-  - IDs de canales nuevos detectados.
+### Páginas
+- `GET /`: lista de canales, filtros, orden y acciones.
+- `GET /nuevos-favoritos`: videos de favoritos (lo guardado; la actualización la pide el navegador).
+- `GET /news`: videos de las últimas 48 h de los canales con tag `news`.
+- `GET /taguear`: tagueo rápido de canales sin tags.
+- `GET /depuracion`: canales inactivos hace N meses (3, 6, 12, 24) y canales archivados.
+- `GET /tags`: administración de tags y respaldo. Acepta `?mensaje=` y `?error=` para avisos.
+- `GET /ayuda`: instrucciones de uso.
+- `GET /autorizar` → Google → `GET /oauth2callback`: autorización OAuth desde el navegador.
 
-### 8.2 `POST /api/tags/<channel_id>`
-- **Entrada JSON:** `{ "tags": "tag1, tag2" }`
-- **Objetivo:** actualizar tags de un canal.
-- **Salida:** estado, tags normalizados, catálogo global y colores.
+### Canales y tags
+- `POST /refresh_from_youtube` → `{success, message, new_channel_ids, archived_count}`.
+- `POST /api/tags/<channel_id>` `{tags: "a, b" | ["a","b"]}` → `{success, tags, unique_tags, tag_colors}`.
+- `POST /api/tags/renombrar` `{old, new}` → `{success, changed, merged, unique_tags, tag_colors}`. Rechaza nombres con comas.
+- `POST /api/tags/borrar` `{tag}` → `{success, changed, unique_tags, tag_colors}`.
+- `POST /api/tags/color/<tag_name>` `{color: "#rgb" | "#rrggbb"}` → `{success, all_colors}`.
+- `POST /api/rating/<channel_id>` `{rating: 1..5 | null}` → `{success, rating}`.
+- `POST /api/canales/<channel_id>/borrar`: borra definitivamente un canal **archivado** (404 si no lo está).
 
-### 8.3 `POST /api/tags/color/<tag_name>`
-- **Entrada JSON:** `{ "color": "#aabbcc" }`
-- **Objetivo:** actualizar color de un tag.
-- **Salida:** estado y mapa de colores actualizado.
+### Videos
+- `POST /api/favoritos/actualizar` `{force?}` → `{success, fetched, message, videos, unseen}`.
+- `POST /api/videos/visto` `{video_ids, seen}` y `POST /api/videos/visto-todos`.
+- `GET /api/news/count` → `{success, count, channel_count, window_hours, message}` (caché de 5 min).
 
-### 8.4 `POST /api/rating/<channel_id>`
-- **Entrada JSON:** `{ "rating": 1..5 | null }`
-- **Objetivo:** actualizar rating de canal.
-- **Salida:** estado, id de canal y rating guardado (no devuelve el listado completo).
+### Depuración
+- `POST /api/depuracion/relevar` `{only_missing}` y `GET /api/depuracion/estado`.
 
-### 8.5 `GET /`
-- **Objetivo:** vista principal de canales, filtros y acciones.
-
-### 8.6 `GET /taguear`
-- **Objetivo:** modo de tagueo rápido, recorre de a uno los canales sin ningún tag, con los tags más usados a un click y rating por estrellas.
-
-### 8.7 `GET /depuracion`
-- **Objetivo:** listar los canales sin videos nuevos hace más de N meses (6 por defecto, también 3, 12 y 24), con fecha del último video, rating y tags. El rating y los tags se editan en la misma tabla, reutilizando `/api/rating` y `/api/tags`.
-
-### 8.8 `POST /api/depuracion/relevar`
-- **Entrada JSON:** `{ "only_missing": true|false }`
-- **Objetivo:** consultar YouTube una vez por canal y guardar la fecha del último video. Corre en segundo plano; una sola corrida a la vez.
-- **Salida:** estado del relevamiento.
-
-### 8.9 `GET /api/depuracion/estado`
-- **Objetivo:** progreso del relevamiento (corriendo, hechos, total, error).
-
-### 8.10 `GET /nuevos-favoritos`
-- **Objetivo:** vista de videos nuevos para favoritos con modos de visualización.
-
-### 8.11 `GET /autorizar` y `GET /oauth2callback`
-- **Objetivo:** autorizar la app con Google desde el navegador. `/autorizar` redirige a Google; Google vuelve a `/oauth2callback`, que guarda el token y redirige a `/`. Si el usuario cancela o algo falla, el mensaje se muestra en la página de autorización.
-
-### 8.12 `GET /ayuda`
-- **Objetivo:** instrucciones de uso de la aplicación. Se accede desde el botón “?” del encabezado de la vista principal.
+### Respaldo
+- `GET /respaldo/exportar`: descarga `ytt-respaldo-AAAA-MM-DD.json`.
+- `POST /respaldo/importar` (multipart, campo `archivo`): reemplaza tags y rating de los canales presentes en el archivo; redirige a `/tags` con el resultado.
 
 ---
 
@@ -256,9 +232,10 @@ Objetivo: conservar el último snapshot utilizable de videos nuevos de favoritos
 3. Un canal puede tener cero o múltiples tags.
 4. El rating es opcional, entero de 1 a 5.
 5. “Favorito” se define por rating mínimo configurable (actualmente 4).
-6. Los colores se asignan por tag global (no por canal).
-7. La sincronización elimina canales no vigentes en suscripciones remotas.
-8. La vista de favoritos prioriza continuidad operativa usando caché ante fallos externos.
+6. Los colores se asignan por tag global (no por canal); los tags nuevos reciben uno automáticamente.
+7. La sincronización archiva (no borra) los canales no vigentes en las suscripciones remotas. Borrar es una acción explícita del usuario sobre un canal archivado.
+8. Una sincronización con datos incompletos no debe archivar canales.
+9. Un video de favoritos marcado como visto conserva la marca aunque se vuelva a consultar.
 
 ---
 
@@ -269,9 +246,11 @@ Objetivo: conservar el último snapshot utilizable de videos nuevos de favoritos
 - Feedback inmediato de estados y errores.
 
 ### 10.2 Rendimiento
-- Paginación de suscripciones y videos.
-- Batching de consulta de duraciones (hasta 50 IDs por request).
-- Re-render client-side para evitar recargas completas innecesarias.
+- Consultas a YouTube en paralelo (hasta 16 a la vez) con una conexión por hilo.
+- Datos que no cambian guardados en la base: lista de videos subidos de cada canal y título del canal propio.
+- El token renovado se guarda en disco, así no se renueva en cada pedido.
+- Paginación de videos que se detiene al llegar a videos ya consultados; duraciones en lotes de 50.
+- Filtrado y orden del lado del cliente sobre un índice en memoria; `content-visibility` para las tarjetas fuera de pantalla.
 
 ### 10.3 Robustez
 - Manejo explícito de errores HTTP/API.
@@ -291,33 +270,19 @@ Objetivo: conservar el último snapshot utilizable de videos nuevos de favoritos
 
 ## 11) Diseño de la experiencia de usuario (UX)
 
-### 11.1 Vista principal
-- Header con:
-  - identidad del canal autenticado,
-  - acción de refresh,
-  - acceso a vista de nuevos favoritos con contador,
-  - acceso a YouTube y a la vista News (canales con tag `news`, últimas 48 h) con contador,
-  - botón “?” que lleva a las instrucciones de uso,
-  - estado de operaciones.
+### 11.1 Estructura común
+- Barra de navegación fija en todas las páginas: Canales, Favoritos (videos sin ver), News (videos recientes), Taguear (canales sin tags), Depuración, Tags; accesos a YouTube, historial, ayuda y tema claro/oscuro.
+- Toda la interfaz en castellano.
 
-- Sidebar sticky:
-  - filtros por tag (incluye “Show All” y “No Tags”),
-  - catálogo interactivo de tags con selector de color.
+### 11.2 Vista principal
+- Barra lateral con filtros de tags (incluir/excluir, Y/O, Limpiar) y de estrellas.
+- Encabezado con nombre del canal propio, contador de canales visibles y "Actualizar desde YouTube".
+- Buscador (atajo `/`, `Esc` para limpiar), selector de orden y vista tarjetas/lista.
+- Tarjetas con miniatura, enlace al canal, estrellas, "último video hace X" y tags como chips (× para quitar, "+ tag" con sugerencias para agregar).
 
-- Área de contenido:
-  - contador de canales,
-  - buscador,
-  - cards de canal con:
-    - miniatura,
-    - enlace a canal YouTube,
-    - rating visual por estrellas,
-    - tags actuales,
-    - input para edición de tags.
-
-### 11.2 Vista “Nuevos de favoritos”
-- Indicadores de volumen (videos/canales).
-- Modos de agrupación/orden temporal con botones.
-- Lista de resultados con miniatura, título, publicación y duración.
+### 11.3 Vista “Favoritos”
+- Resumen de videos sin ver, "Mostrar vistos", "Marcar todo como visto".
+- Agrupación/orden con botones; cada video con miniatura, título, canal, fecha relativa, duración y botón de visto.
 
 ---
 

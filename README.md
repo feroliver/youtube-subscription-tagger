@@ -93,7 +93,16 @@ Sigue estos pasos para configurar y ejecutar la aplicación localmente:
 * **Filtrar:** Haz clic en los botones de tag en la barra lateral izquierda para mostrar solo los canales con ese tag. Haz clic en "Show All" para ver todos.
 * **Cambiar Color de Tag:** En la lista "All Unique Tags" de la barra lateral, haz clic sobre un tag para mostrar una paleta. Selecciona un color para asignarlo a ese tag en toda la aplicación.
 * **Visitar Canal:** Haz clic en el título de un canal para abrir su página de YouTube en una nueva pestaña.
-* **Refrescar:** Usa el botón "Refresh from YouTube" para volver a cargar la lista de suscripciones desde la API (no borra tus tags/colores existentes, solo actualiza la lista de canales).
+* **Actualizar:** El botón "Actualizar desde YouTube" vuelve a cargar la lista de suscripciones. Los canales de los que te desuscribiste se archivan con sus tags y estrellas.
+* **Más detalles:** la app tiene una página de ayuda completa (botón **?**).
+
+## Tests
+
+```bash
+python -m unittest discover tests
+```
+
+Los tests usan una base de datos temporal y simulan la API de YouTube: no tocan tus datos ni gastan cuota.
 
 ## Notas Adicionales
 

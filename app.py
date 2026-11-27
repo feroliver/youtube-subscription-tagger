@@ -1,21 +1,39 @@
+import json
 import logging
-from collections import OrderedDict
-from datetime import datetime, timedelta, timezone
-from flask import Flask, render_template, request, jsonify, redirect, url_for
-import database as db
-import youtube_api as yt
 import os
 import queue
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime
+
+from flask import Flask, Response, render_template, request, jsonify, redirect, url_for
+
+import database as db
+import youtube_api as yt
 from version import __version__, __release_date__
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 
+# Cuántas consultas a YouTube se hacen a la vez. Cada una tarda ~0,6 s por la demora de la red,
+# no por trabajo local, así que conviene lanzar varias juntas. La cuota gastada es la misma.
+API_WORKERS = 16
+
 ACTIVITY_MONTHS_DEFAULT = 6
-ACTIVITY_WORKERS = 6
+ACTIVITY_MONTH_OPTIONS = [3, 6, 12, 24]
+
+FAVORITES_MIN_RATING = 4
+# Los videos de favoritos se guardan durante esta cantidad de días
+FAVORITES_WINDOW_DAYS = 30
+# Si se recarga la página enseguida, no se vuelve a consultar YouTube
+FAVORITES_MIN_REFRESH_SECONDS = 60
+
+NEWS_TAG = 'news'
+NEWS_WINDOW_HOURS = 48
+NEWS_CACHE_TTL_SECONDS = 5 * 60
+
+AUTH_NEEDED_MESSAGE = "Hay que autorizar la app con Google. Recargá la página principal y apretá «Autorizar con Google»."
 
 # Estado del relevamiento de actividad (una sola corrida a la vez)
 _activity_survey = {
@@ -29,24 +47,55 @@ _activity_survey = {
 }
 _activity_lock = threading.Lock()
 
-NEWS_TAG = 'news'
-NEWS_WINDOW_HOURS = 48
-NEWS_CACHE_TTL_SECONDS = 5 * 60
-
 # Cache en memoria de los videos de canales "news", para no gastar cuota en cada recarga
 _news_cache = {"fetched_at": 0.0, "videos": None, "channel_ids": frozenset()}
 _news_cache_lock = threading.Lock()
 
 app = Flask(__name__)
 app.secret_key = os.environ.get('FLASK_SECRET_KEY', 'dev-secret-key-replace-in-prod')
+app.config['MAX_CONTENT_LENGTH'] = 5 * 1024 * 1024  # respaldos a importar
+# Sin esto, la indentación de las plantillas era más de la mitad del HTML de la página principal
+app.jinja_env.trim_blocks = True
+app.jinja_env.lstrip_blocks = True
 
 
 @app.context_processor
-def inject_version():
-    return {"version": __version__, "release_date": __release_date__}
+def inject_globals():
+    """Datos que usan todas las páginas: versión y números de la barra de navegación."""
+    return {
+        "version": __version__,
+        "release_date": __release_date__,
+        "nav_counts": db.get_nav_counts(),
+        "news_tag": NEWS_TAG,
+        "news_window_hours": NEWS_WINDOW_HOURS,
+        "tag_palette": db.TAG_PALETTE,
+        "DEFAULT_TAG_COLOR": db.DEFAULT_TAG_COLOR,
+    }
 
 
-AUTH_NEEDED_MESSAGE = "Hay que autorizar la app con Google. Recargá la página principal y apretá «Autorizar con Google»."
+@app.template_filter('hace')
+def time_ago(iso_value):
+    """'2026-03-12T10:00:00Z' → 'hace 8 meses' (o '' si no hay fecha)."""
+    if not iso_value:
+        return ''
+    try:
+        moment = datetime.fromisoformat(str(iso_value).replace('Z', '+00:00'))
+    except ValueError:
+        return ''
+    seconds = (datetime.now(moment.tzinfo) - moment).total_seconds()
+    if seconds < 3600:
+        return 'hace menos de una hora'
+    for size, singular, plural in (
+        (365 * 86400, 'año', 'años'),
+        (30 * 86400, 'mes', 'meses'),
+        (7 * 86400, 'semana', 'semanas'),
+        (86400, 'día', 'días'),
+        (3600, 'hora', 'horas'),
+    ):
+        if seconds >= size:
+            amount = int(seconds // size)
+            return f"hace {amount} {singular if amount == 1 else plural}"
+    return ''
 
 
 def render_auth_required():
@@ -60,63 +109,131 @@ def render_auth_required():
     ), status
 
 
-def group_videos_by_channel(videos):
-    grouped = OrderedDict()
-    for video in videos:
-        channel_title = video.get('channel_title', 'Sin canal')
-        grouped.setdefault(channel_title, []).append(video)
-    return grouped
+def _get_my_channel_title(service):
+    """Nombre de tu canal. Se guarda en la base porque no cambia y consultarlo cuesta tiempo y cuota."""
+    title = db.get_app_state('my_channel_title')
+    if title is None and service:
+        title = yt.get_my_channel_info(service)
+        if title:
+            db.set_app_state('my_channel_title', title)
+    return title
 
 
+# --- Consultas en paralelo -------------------------------------------------
 
+def _build_service_pool(first_service, size=API_WORKERS):
+    """Una conexión a YouTube por hilo: las conexiones de la librería de Google no se pueden compartir.
+
+    Se crean acá, en serie: si se crearan dentro de los hilos y el token estuviera vencido,
+    varios intentarían renovarlo a la vez.
+    """
+    pool = queue.Queue()
+    pool.put(first_service)
+    for _ in range(size - 1):
+        extra = yt.get_authenticated_service()
+        if not extra:
+            break
+        pool.put(extra)
+    return pool, max(1, pool.qsize())
+
+
+def _uploads_playlists(service, channels):
+    """{channel_id: lista de videos subidos}, usando lo guardado y pidiendo solo lo que falta (de a 50)."""
+    ids = [channel['channel_id'] for channel in channels]
+    playlists = {c['channel_id']: c['uploads_playlist_id'] for c in channels if c.get('uploads_playlist_id')}
+    playlists.update(db.get_uploads_playlist_map([cid for cid in ids if cid not in playlists]))
+    missing = [cid for cid in ids if cid not in playlists]
+    if missing:
+        fetched = yt.get_uploads_playlist_ids(service, missing)
+        db.set_uploads_playlist_ids(fetched)
+        playlists.update(fetched)
+    return playlists
+
+
+def fetch_recent_videos(service, channels, published_after, max_pages):
+    """Videos publicados después de `published_after` en esos canales, consultando en paralelo.
+
+    Devuelve (videos, aviso). El aviso es None si todo salió bien; si algunos canales fallaron,
+    se devuelven igual los videos de los demás.
+    """
+    if not channels:
+        return [], None
+    try:
+        playlists = _uploads_playlists(service, channels)
+    except yt.YouTubeApiError as error:
+        return [], str(error)
+
+    pool, workers = _build_service_pool(service)
+
+    def fetch(channel):
+        worker_service = pool.get()
+        try:
+            return channel, yt.get_new_videos_for_channel(
+                worker_service,
+                channel_id=channel['channel_id'],
+                channel_title=channel['title'],
+                published_after=published_after,
+                max_pages=max_pages,
+                uploads_playlist_id=playlists.get(channel['channel_id']),
+                with_durations=False
+            )
+        finally:
+            pool.put(worker_service)
+
+    # Sin lista de videos subidos, el canal no tiene nada público que mostrar
+    targets = [channel for channel in channels if playlists.get(channel['channel_id'])]
+    videos, failed = [], []
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        for future in as_completed([executor.submit(fetch, channel) for channel in targets]):
+            channel, channel_videos = future.result()
+            if channel_videos is None:
+                failed.append(channel['title'])
+            else:
+                videos.extend(channel_videos)
+
+    yt.add_durations(service, videos)
+
+    warning = None
+    if failed:
+        warning = yt.build_user_facing_error_message(
+            f"No se pudieron consultar {len(failed)} de {len(targets)} canales en YouTube.",
+            error_context='favorite_videos'
+        )
+    return videos, warning
+
+
+# --- Páginas ---------------------------------------------------------------
 
 @app.route('/')
 def index():
-    """Main page: Displays channels and filters."""
+    """Lista de canales con filtros."""
     service = yt.get_authenticated_service()
     if not service:
         return render_auth_required()
 
-    user_channel_title = yt.get_my_channel_info(service)
-
+    user_channel_title = _get_my_channel_title(service)
     channels = db.get_all_channels()
-    unique_tags = db.get_unique_tags(channels)
-    tag_colors = db.get_tag_colors()
-    favorites_new_count = db.get_favorite_video_cache_count()
-    untagged_count = sum(1 for channel in channels if not channel.get('tags'))
 
-    if not channels and service and user_channel_title is not None:
+    if not channels and user_channel_title is not None:
         logging.info("Database is empty. Fetching subscriptions from YouTube API...")
         yt_subscriptions = yt.get_all_subscriptions(service)
-        if yt_subscriptions:
-            logging.info(f"Adding {len(yt_subscriptions)} channels to the database.")
-            for sub in yt_subscriptions:
-                db.add_or_update_channel(
-                    sub['channel_id'],
-                    sub['title'],
-                    sub['thumbnail_url']
-                )
-            channels = db.get_all_channels()
-            unique_tags = db.get_unique_tags(channels)
-            untagged_count = sum(1 for channel in channels if not channel.get('tags'))
-        elif yt_subscriptions is None:
+        if yt_subscriptions is None:
             logging.error("Failed to fetch subscriptions from YouTube API during initial load.")
             return yt.build_user_facing_error_message(
-                "Error fetching subscriptions from YouTube. Please check API status or quotas.",
+                "No se pudieron traer tus suscripciones de YouTube. Revisá la cuota o el estado de la API.",
                 error_context='subscriptions'
             ), 500
-        else:
-            logging.warning("Fetched no subscriptions from YouTube API during initial load.")
+        for sub in yt_subscriptions:
+            db.add_or_update_channel(sub['channel_id'], sub['title'], sub['thumbnail_url'])
+        channels = db.get_all_channels()
 
     return render_template(
         'index.html',
         channels=channels,
-        unique_tags=unique_tags,
-        tag_colors=tag_colors,
-        DEFAULT_TAG_COLOR=db.DEFAULT_TAG_COLOR,
+        unique_tags=db.get_unique_tags(channels),
+        tag_colors=db.get_tag_colors(),
         user_channel_title=user_channel_title,
-        favorites_new_count=favorites_new_count,
-        untagged_count=untagged_count
+        now_iso=yt.utc_now_iso()
     )
 
 
@@ -148,14 +265,14 @@ def oauth_callback():
 
 @app.route('/tags')
 def edit_tags():
-    """Dedicated page for editing tag colors."""
-    unique_tags = db.get_unique_tags()
-    tag_colors = db.get_tag_colors()
+    """Administración de tags: color, renombrar, fusionar, borrar y respaldo."""
+    tag_counts = db.get_tag_usage_counts()
     return render_template(
         'tags.html',
-        unique_tags=unique_tags,
-        tag_colors=tag_colors,
-        DEFAULT_TAG_COLOR=db.DEFAULT_TAG_COLOR
+        tags=sorted(tag_counts.items(), key=lambda item: item[0].lower()),
+        tag_colors=db.get_tag_colors(),
+        message=request.args.get('mensaje'),
+        error=request.args.get('error')
     )
 
 
@@ -164,12 +281,14 @@ def help_page():
     """Instrucciones de uso de la aplicación."""
     return render_template(
         'ayuda.html',
-        news_tag=NEWS_TAG,
-        news_window_hours=NEWS_WINDOW_HOURS,
-        month_options=[3, 6, 12, 24],
-        default_months=ACTIVITY_MONTHS_DEFAULT
+        month_options=ACTIVITY_MONTH_OPTIONS,
+        default_months=ACTIVITY_MONTHS_DEFAULT,
+        favorites_min_rating=FAVORITES_MIN_RATING,
+        favorites_window_days=FAVORITES_WINDOW_DAYS
     )
 
+
+# --- Depuración ------------------------------------------------------------
 
 def _survey_channel_activity(channel_ids_titles):
     """Consulta YouTube y guarda la fecha del último video de cada canal."""
@@ -178,18 +297,11 @@ def _survey_channel_activity(channel_ids_titles):
     if not service:
         raise yt.YouTubeApiError(AUTH_NEEDED_MESSAGE)
 
-    playlists = yt.get_uploads_playlist_ids(service, [cid for cid, _ in channel_ids_titles])
+    channel_ids = [cid for cid, _ in channel_ids_titles]
+    playlists = yt.get_uploads_playlist_ids(service, channel_ids)
+    db.set_uploads_playlist_ids(playlists)
 
-    # Las conexiones se crean acá, en serie: si se crearan dentro de los hilos y el
-    # token estuviera vencido, varios intentarían renovarlo (o pedir autorización) a la vez.
-    service_pool = queue.Queue()
-    service_pool.put(service)
-    for _ in range(ACTIVITY_WORKERS - 1):
-        extra = yt.get_authenticated_service()
-        if not extra:
-            break
-        service_pool.put(extra)
-    workers = max(1, service_pool.qsize())
+    service_pool, workers = _build_service_pool(service)
 
     def fetch(channel_id):
         uploads = playlists.get(channel_id)
@@ -202,8 +314,17 @@ def _survey_channel_activity(channel_ids_titles):
             service_pool.put(worker_service)
 
     pending = []
+
+    def flush():
+        nonlocal pending
+        if pending:
+            db.update_channels_activity(pending)
+            with _activity_lock:
+                _activity_survey["updated"] += len(pending)
+            pending = []
+
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {pool.submit(fetch, cid): cid for cid, _ in channel_ids_titles}
+        futures = {pool.submit(fetch, cid): cid for cid in channel_ids}
         try:
             for future in as_completed(futures):
                 channel_id, last_video_at = future.result()
@@ -211,24 +332,14 @@ def _survey_channel_activity(channel_ids_titles):
                 with _activity_lock:
                     _activity_survey["done"] += 1
                 if len(pending) >= 50:
-                    db.update_channels_activity(pending)
-                    with _activity_lock:
-                        _activity_survey["updated"] += len(pending)
-                    pending = []
+                    flush()
         except yt.YouTubeApiError:
             for future in futures:
                 future.cancel()
-            if pending:
-                db.update_channels_activity(pending)
-                with _activity_lock:
-                    _activity_survey["updated"] += len(pending)
+            flush()
             raise
 
-    if pending:
-        db.update_channels_activity(pending)
-        with _activity_lock:
-            _activity_survey["updated"] += len(pending)
-
+    flush()
     db.set_last_activity_survey(checked_at)
 
 
@@ -291,7 +402,7 @@ def activity_survey_state():
 
 @app.route('/depuracion')
 def cleanup_page():
-    """Lista los canales sin videos nuevos hace más de N meses."""
+    """Canales sin videos nuevos hace más de N meses, y los archivados."""
     try:
         months = int(request.args.get('meses', ACTIVITY_MONTHS_DEFAULT))
     except (TypeError, ValueError):
@@ -311,18 +422,26 @@ def cleanup_page():
     return render_template(
         'depuracion.html',
         months=months,
-        month_options=[3, 6, 12, 24],
+        month_options=ACTIVITY_MONTH_OPTIONS,
         inactive=inactive,
         never_published=never_published,
+        archived=db.get_archived_channels(),
         not_checked_count=len(not_checked),
         total_channels=len(channels),
         tag_colors=db.get_tag_colors(),
         unique_tags=db.get_unique_tags(),
-        DEFAULT_TAG_COLOR=db.DEFAULT_TAG_COLOR,
         last_survey=db.get_last_activity_survey(),
         survey_state=state,
         now_iso=yt.utc_now_iso()
     )
+
+
+@app.route('/api/canales/<channel_id>/borrar', methods=['POST'])
+def delete_archived_channel(channel_id):
+    """Borra para siempre un canal archivado (con sus tags y rating)."""
+    if db.delete_archived_channel(channel_id):
+        return jsonify({"success": True, "channel_id": channel_id})
+    return jsonify({"success": False, "message": "El canal no existe o no está archivado."}), 404
 
 
 @app.route('/taguear')
@@ -335,91 +454,101 @@ def tag_pending():
         'taguear.html',
         pending=pending,
         popular_tags=popular_tags,
-        tag_colors=db.get_tag_colors(),
-        DEFAULT_TAG_COLOR=db.DEFAULT_TAG_COLOR
+        tag_colors=db.get_tag_colors()
     )
 
+
+# --- Videos: favoritos y News ----------------------------------------------
 
 @app.route('/nuevos-favoritos')
 def favorites_new_videos():
-    view_mode = request.args.get('view', 'channel')
-    valid_view_modes = {'channel', 'date_desc', 'date_asc', 'last_7_days', 'last_30_days'}
-    if view_mode not in valid_view_modes:
-        view_mode = 'channel'
+    """Videos de los últimos días de tus canales favoritos, con marca de visto.
 
-    service = yt.get_authenticated_service()
-    if not service:
+    La página se muestra al instante con lo guardado; los videos nuevos los busca el
+    navegador en segundo plano con /api/favoritos/actualizar.
+    """
+    if not yt.get_authenticated_service():
         return render_auth_required()
 
-    favorite_channels = db.get_favorite_channels(min_rating=4)
-    last_check = db.get_last_favorites_check()
-
-    if not favorite_channels:
-        return render_template(
-            'favorites_new.html',
-            videos_by_channel=OrderedDict(),
-            total_new_videos=0,
-            total_channels=0,
-            warning_message=None,
-            last_check=last_check,
-            used_cache=False,
-            view_mode=view_mode
-        )
-
-    fetched_videos = []
-    warning_message = None
-    used_cache = False
-
-    for channel in favorite_channels:
-        channel_videos = yt.get_new_videos_for_channel(
-            service,
-            channel_id=channel['channel_id'],
-            channel_title=channel['title'],
-            published_after=last_check,
-            max_pages=3
-        )
-        if channel_videos is None:
-            warning_message = yt.build_user_facing_error_message(
-                "No se pudieron actualizar los videos en vivo de YouTube. "
-                "Mostrando el último resultado cacheado.",
-                error_context='favorite_videos'
-            )
-            used_cache = True
-            break
-        fetched_videos.extend(channel_videos)
-
-    if used_cache:
-        videos = db.get_favorite_video_cache()
-    else:
-        videos = sorted(
-            fetched_videos,
-            key=lambda video: (video.get('channel_title', '').lower(), video.get('published_at', '')),
-            reverse=False
-        )
-        db.replace_favorite_video_cache(videos)
-        db.set_last_favorites_check(yt.utc_now_iso())
-
-    videos_by_channel = group_videos_by_channel(videos)
-    total_channels = len(videos_by_channel)
-    total_new_videos = len(videos)
-
+    favorites = db.get_favorite_channels(min_rating=FAVORITES_MIN_RATING)
     return render_template(
         'favorites_new.html',
-        videos_by_channel=videos_by_channel,
-        total_new_videos=total_new_videos,
-        total_channels=total_channels,
-        warning_message=warning_message,
-        last_check=last_check,
-        used_cache=used_cache,
-        view_mode=view_mode
+        mode='favorites',
+        page_title=f"Nuevos de favoritos ({FAVORITES_MIN_RATING}★ y 5★)",
+        videos=db.get_favorite_video_cache(),
+        channel_count=len(favorites),
+        warning_message=None,
+        empty_message=(
+            f"No tenés canales con {FAVORITES_MIN_RATING} o 5 estrellas. Calificá tus canales preferidos para verlos acá."
+            if not favorites else
+            f"No hay videos de los últimos {FAVORITES_WINDOW_DAYS} días."
+        ),
+        window_days=FAVORITES_WINDOW_DAYS
     )
 
 
-def fetch_news_videos(force=False):
-    """Returns (videos, channel_count, warning_message) for channels tagged NEWS_TAG.
+def update_favorite_videos(force=False):
+    """Busca en YouTube los videos nuevos de los favoritos y los agrega a los guardados.
 
-    Only videos published in the last NEWS_WINDOW_HOURS hours are included.
-    Results are cached in memory for NEWS_CACHE_TTL_SECONDS unless force=True.
+    Devuelve (consultó YouTube, aviso).
+    """
+    favorites = db.get_favorite_channels(min_rating=FAVORITES_MIN_RATING)
+    window_start = yt.utc_iso_hours_ago(FAVORITES_WINDOW_DAYS * 24)
+    db.prune_favorite_videos(window_start, [channel['channel_id'] for channel in favorites])
+
+    last_check = db.get_last_favorites_check()
+    recent_threshold = yt.utc_iso_hours_ago(FAVORITES_MIN_REFRESH_SECONDS / 3600)
+    if not force and last_check and last_check > recent_threshold:
+        return False, None
+
+    service = yt.get_authenticated_service()
+    if not service:
+        return False, AUTH_NEEDED_MESSAGE
+
+    # Solo se piden los videos posteriores a la última consulta: los anteriores ya están guardados
+    published_after = max(last_check, window_start) if last_check else window_start
+    checked_at = yt.utc_now_iso()
+    videos, warning = fetch_recent_videos(service, favorites, published_after, max_pages=3)
+    db.add_favorite_videos(videos)
+    if warning is None:
+        db.set_last_favorites_check(checked_at)
+    return True, warning
+
+
+@app.route('/api/favoritos/actualizar', methods=['POST'])
+def refresh_favorite_videos():
+    data = request.get_json(silent=True) or {}
+    fetched, warning = update_favorite_videos(force=bool(data.get('force')))
+    return jsonify({
+        "success": warning is None,
+        "fetched": fetched,
+        "message": warning,
+        "videos": db.get_favorite_video_cache(),
+        "unseen": db.get_favorite_video_cache_count()
+    })
+
+
+@app.route('/api/videos/visto', methods=['POST'])
+def mark_videos_seen():
+    data = request.get_json(silent=True) or {}
+    video_ids = [vid for vid in data.get('video_ids', []) if isinstance(vid, str)]
+    if not video_ids:
+        return jsonify({"success": False, "message": "Faltan 'video_ids'."}), 400
+    db.mark_videos_seen(video_ids, seen=data.get('seen', True) is not False)
+    return jsonify({"success": True, "unseen": db.get_favorite_video_cache_count()})
+
+
+@app.route('/api/videos/visto-todos', methods=['POST'])
+def mark_all_videos_seen():
+    db.mark_all_videos_seen()
+    return jsonify({"success": True, "unseen": 0})
+
+
+def fetch_news_videos(force=False):
+    """Devuelve (videos, cantidad de canales, aviso) de los canales con el tag NEWS_TAG.
+
+    Solo incluye videos de las últimas NEWS_WINDOW_HOURS horas. El resultado se guarda en memoria
+    durante NEWS_CACHE_TTL_SECONDS, salvo que force=True.
     """
     cutoff = yt.utc_iso_hours_ago(NEWS_WINDOW_HOURS)
     news_channels = db.get_channels_by_tag(NEWS_TAG)
@@ -446,29 +575,14 @@ def fetch_news_videos(force=False):
     if not service:
         return [], len(news_channels), AUTH_NEEDED_MESSAGE
 
-    videos = []
-    for channel in news_channels:
-        channel_videos = yt.get_new_videos_for_channel(
-            service,
-            channel_id=channel['channel_id'],
-            channel_title=channel['title'],
-            published_after=cutoff,
-            max_pages=1
-        )
-        if channel_videos is None:
-            warning = yt.build_user_facing_error_message(
-                "No se pudieron consultar los videos de YouTube.",
-                error_context='favorite_videos'
-            )
-            return videos, len(news_channels), warning
-        videos.extend(channel_videos)
+    videos, warning = fetch_recent_videos(service, news_channels, cutoff, max_pages=1)
+    if warning is None:
+        with _news_cache_lock:
+            _news_cache["videos"] = videos
+            _news_cache["fetched_at"] = time.time()
+            _news_cache["channel_ids"] = frozenset(channel_ids)
 
-    with _news_cache_lock:
-        _news_cache["videos"] = videos
-        _news_cache["fetched_at"] = time.time()
-        _news_cache["channel_ids"] = frozenset(channel_ids)
-
-    return videos, len(news_channels), None
+    return videos, len(news_channels), warning
 
 
 @app.route('/api/news/count')
@@ -486,11 +600,6 @@ def news_count():
 @app.route('/news')
 def news_videos():
     videos, channel_count, warning = fetch_news_videos(force=True)
-    # Canal alfabético y, dentro de cada canal, el video más reciente primero
-    videos = sorted(videos, key=lambda video: video.get('published_at') or '', reverse=True)
-    videos = sorted(videos, key=lambda video: (video.get('channel_title') or '').lower())
-    videos_by_channel = group_videos_by_channel(videos)
-
     if channel_count == 0:
         empty_message = f"No hay canales con el tag “{NEWS_TAG}”. Agregá ese tag a tus canales de noticias."
     else:
@@ -498,23 +607,20 @@ def news_videos():
 
     return render_template(
         'favorites_new.html',
+        mode='news',
         page_title=f"News (últimas {NEWS_WINDOW_HOURS} h)",
-        tab_title='News',
-        videos_by_channel=videos_by_channel,
-        total_new_videos=len(videos),
-        total_channels=len(videos_by_channel),
+        videos=videos,
+        channel_count=channel_count,
         warning_message=warning,
-        last_check=None,
-        used_cache=False,
-        view_mode='channel',
-        show_day_filters=False,
         empty_message=empty_message
     )
 
 
+# --- Sincronización con YouTube --------------------------------------------
+
 @app.route('/refresh_from_youtube', methods=['POST'])
 def refresh_from_youtube():
-    """Fetches latest subscriptions, adds new ones, updates existing, and REMOVES unsubscribed."""
+    """Trae tus suscripciones: agrega las nuevas, actualiza las existentes y ARCHIVA las que ya no tenés."""
     logging.info("Attempting to refresh subscriptions from YouTube API...")
     service = yt.get_authenticated_service()
     if not service:
@@ -526,111 +632,127 @@ def refresh_from_youtube():
         return jsonify({
             "success": False,
             "message": yt.build_user_facing_error_message(
-                "Failed to fetch subscriptions from YouTube API.",
+                "No se pudieron traer tus suscripciones de YouTube.",
                 error_context='subscriptions'
             ),
             "error_reason": api_error.get('reason'),
             "error_status": api_error.get('status')
         }), 500
 
-    logging.info(f"Fetched {len(yt_subscriptions)} channels from YouTube. Comparing with database...")
-    api_channel_ids = {sub['channel_id'] for sub in yt_subscriptions}
-    db_channel_ids = db.get_all_channel_ids()
+    api_ids = {sub['channel_id'] for sub in yt_subscriptions}
+    active_ids = db.get_all_channel_ids()
+    archived_ids = db.get_archived_channel_ids()
 
-    ids_to_delete = db_channel_ids - api_channel_ids
-    new_channel_ids = list(api_channel_ids - db_channel_ids)
-    if ids_to_delete:
-        logging.info(f"Found {len(ids_to_delete)} channels to remove from local DB.")
-        deleted_count = 0
-        for channel_id in ids_to_delete:
-            if db.delete_channel(channel_id):
-                deleted_count += 1
-        logging.info(f"Successfully removed {deleted_count} channels.")
-    else:
-        logging.info("No channels found to remove from local DB.")
+    to_archive = active_ids - api_ids
+    new_ids = api_ids - active_ids - archived_ids
+    restored_ids = api_ids & archived_ids
 
-    added_updated_count = 0
-    logging.info("Adding new subscriptions and updating existing ones...")
+    db.archive_channels(to_archive)
     for sub in yt_subscriptions:
-        db.add_or_update_channel(
-            sub['channel_id'],
-            sub['title'],
-            sub['thumbnail_url']
-        )
-        added_updated_count += 1
-    logging.info(f"Processed {added_updated_count} channels for add/update.")
+        db.add_or_update_channel(sub['channel_id'], sub['title'], sub['thumbnail_url'])
 
-    logging.info("Database update complete after refresh.")
+    title = yt.get_my_channel_info(service)
+    if title:
+        db.set_app_state('my_channel_title', title)
 
-    updated_channels = db.get_all_channels()
-    updated_tags = db.get_unique_tags(updated_channels)
-    updated_colors = db.get_tag_colors()
+    parts = [f"{len(yt_subscriptions)} suscripciones", f"{len(new_ids)} nuevas"]
+    if restored_ids:
+        parts.append(f"{len(restored_ids)} recuperadas del archivo")
+    if to_archive:
+        parts.append(f"{len(to_archive)} archivadas porque ya no estás suscripto")
+    logging.info(f"Refresh complete: {', '.join(parts)}")
+
     return jsonify({
         "success": True,
-        "message": f"Refresh complete. Found {len(yt_subscriptions)} subs. New {len(new_channel_ids)}. Removed {len(ids_to_delete)}. Processed {added_updated_count}.",
-        "channels": updated_channels,
-        "unique_tags": updated_tags,
-        "tag_colors": updated_colors,
-        "new_channel_ids": new_channel_ids
+        "message": "Actualizado: " + ", ".join(parts) + ".",
+        "new_channel_ids": sorted(new_ids | restored_ids),
+        "archived_count": len(to_archive)
     })
+
+
+# --- API de canales y tags -------------------------------------------------
+
+def _tags_payload():
+    return {"unique_tags": db.get_unique_tags(), "tag_colors": db.get_tag_colors()}
 
 
 @app.route('/api/tags/<channel_id>', methods=['POST'])
 def update_tags(channel_id):
-    data = request.get_json()
+    data = request.get_json(silent=True)
     if not data or 'tags' not in data:
-        return jsonify({"success": False, "message": "Missing 'tags' in request data."}), 400
+        return jsonify({"success": False, "message": "Falta 'tags' en el pedido."}), 400
 
-    tags_string = data['tags']
-    tags_list = [tag.strip() for tag in tags_string.split(',') if tag.strip()]
-    success = db.update_channel_tags(channel_id, tags_list)
+    tags_value = data['tags']
+    tags_list = tags_value if isinstance(tags_value, list) else str(tags_value).split(',')
+    if not db.update_channel_tags(channel_id, [str(tag) for tag in tags_list]):
+        return jsonify({"success": False, "message": "No se pudieron guardar los tags."}), 500
 
-    if success:
-        updated_channel_data = db.get_channel(channel_id)
-        current_tags = updated_channel_data.get('tags', []) if updated_channel_data else []
-        unique_tags = db.get_unique_tags()
-        tag_colors = db.get_tag_colors()
-        return jsonify({
-            "success": True,
-            "channel_id": channel_id,
-            "tags": current_tags,
-            "unique_tags": unique_tags,
-            "tag_colors": tag_colors
-        })
+    channel = db.get_channel(channel_id)
+    return jsonify({
+        "success": True,
+        "channel_id": channel_id,
+        "tags": channel.get('tags', []) if channel else [],
+        **_tags_payload()
+    })
 
-    return jsonify({"success": False, "message": "Failed to update tags in database."}), 500
+
+@app.route('/api/tags/renombrar', methods=['POST'])
+def rename_tag():
+    """Renombra un tag en todos los canales. Si el nombre nuevo ya existe, los fusiona."""
+    data = request.get_json(silent=True) or {}
+    old_tag = str(data.get('old', '')).strip()
+    new_tag = str(data.get('new', '')).strip()
+    if not old_tag or not new_tag:
+        return jsonify({"success": False, "message": "Faltan el nombre actual y el nuevo."}), 400
+    if ',' in new_tag:
+        return jsonify({"success": False, "message": "El nombre de un tag no puede tener comas."}), 400
+
+    merged = new_tag in db.get_tag_usage_counts() and new_tag != old_tag
+    changed = db.rename_tag(old_tag, new_tag)
+    if changed is None:
+        return jsonify({"success": False, "message": "No se pudo renombrar el tag."}), 500
+    return jsonify({"success": True, "changed": changed, "merged": merged, "tag": new_tag, **_tags_payload()})
+
+
+@app.route('/api/tags/borrar', methods=['POST'])
+def delete_tag():
+    """Saca un tag de todos los canales."""
+    data = request.get_json(silent=True) or {}
+    tag = str(data.get('tag', '')).strip()
+    if not tag:
+        return jsonify({"success": False, "message": "Falta el tag a borrar."}), 400
+    changed = db.delete_tag(tag)
+    if changed is None:
+        return jsonify({"success": False, "message": "No se pudo borrar el tag."}), 500
+    return jsonify({"success": True, "changed": changed, **_tags_payload()})
 
 
 @app.route('/api/tags/color/<tag_name>', methods=['POST'])
 def update_tag_color(tag_name):
-    data = request.get_json()
+    data = request.get_json(silent=True)
     if not data or 'color' not in data:
-        return jsonify({"success": False, "message": "Missing 'color' in request data."}), 400
+        return jsonify({"success": False, "message": "Falta 'color' en el pedido."}), 400
 
-    color = data['color']
-    if not (color.startswith('#') and (len(color) == 7 or len(color) == 4)):
-        return jsonify({"success": False, "message": "Invalid color format (expecting #rrggbb or #rgb)."}), 400
+    color = str(data['color'])
+    if not (color.startswith('#') and len(color) in (4, 7)):
+        return jsonify({"success": False, "message": "Color inválido (se espera #rrggbb o #rgb)."}), 400
 
     decoded_tag_name = urllib.parse.unquote(tag_name)
-    success = db.set_tag_color(decoded_tag_name, color)
-
-    if success:
-        updated_colors = db.get_tag_colors()
-        return jsonify({
-            "success": True,
-            "tag": decoded_tag_name,
-            "color": color,
-            "all_colors": updated_colors
-        })
-
-    return jsonify({"success": False, "message": "Failed to update tag color in database."}), 500
+    if not db.set_tag_color(decoded_tag_name, color):
+        return jsonify({"success": False, "message": "No se pudo guardar el color."}), 500
+    return jsonify({
+        "success": True,
+        "tag": decoded_tag_name,
+        "color": color,
+        "all_colors": db.get_tag_colors()
+    })
 
 
 @app.route('/api/rating/<channel_id>', methods=['POST'])
 def update_rating(channel_id):
-    data = request.get_json()
+    data = request.get_json(silent=True)
     if not data or 'rating' not in data:
-        return jsonify({"success": False, "message": "Missing 'rating' in request data."}), 400
+        return jsonify({"success": False, "message": "Falta 'rating' en el pedido."}), 400
 
     try:
         rating_value = data['rating']
@@ -639,18 +761,46 @@ def update_rating(channel_id):
             if not 1 <= rating_value <= 5:
                 raise ValueError("Rating must be between 1 and 5.")
     except (ValueError, TypeError):
-        return jsonify({"success": False, "message": "Invalid rating value. Must be an integer between 1 and 5, or null."}), 400
+        return jsonify({"success": False, "message": "Rating inválido: tiene que ser un entero de 1 a 5, o null."}), 400
 
-    success = db.update_channel_rating(channel_id, rating_value)
+    if not db.update_channel_rating(channel_id, rating_value):
+        return jsonify({"success": False, "message": "No se pudo guardar el rating."}), 500
+    return jsonify({"success": True, "channel_id": channel_id, "rating": rating_value})
 
-    if success:
-        return jsonify({
-            "success": True,
-            "channel_id": channel_id,
-            "rating": rating_value
-        })
 
-    return jsonify({"success": False, "message": "Failed to update rating in database."}), 500
+# --- Respaldo --------------------------------------------------------------
+
+@app.route('/respaldo/exportar')
+def export_backup():
+    """Descarga un archivo JSON con tus tags, ratings y colores."""
+    data = db.export_data()
+    filename = f"ytt-respaldo-{datetime.now().strftime('%Y-%m-%d')}.json"
+    return Response(
+        json.dumps(data, ensure_ascii=False, indent=2),
+        mimetype='application/json',
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
+    )
+
+
+@app.route('/respaldo/importar', methods=['POST'])
+def import_backup():
+    """Restaura tags, ratings y colores desde un archivo exportado."""
+    uploaded = request.files.get('archivo')
+    if not uploaded or not uploaded.filename:
+        return redirect(url_for('edit_tags', error="Elegí un archivo de respaldo para importar."))
+    try:
+        data = json.load(uploaded.stream)
+        result = db.import_data(data)
+    except (ValueError, UnicodeDecodeError) as error:
+        message = str(error) if isinstance(error, ValueError) and not isinstance(error, json.JSONDecodeError) \
+            else "El archivo no es un JSON válido."
+        return redirect(url_for('edit_tags', error=message))
+
+    message = f"Respaldo importado: {result['updated']} canales actualizados"
+    if result['not_found']:
+        message += f", {result['not_found']} que ya no están en tu lista"
+    message += f" y {result['colors']} colores."
+    return redirect(url_for('edit_tags', mensaje=message))
 
 
 if __name__ == '__main__':

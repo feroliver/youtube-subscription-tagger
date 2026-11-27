@@ -3,6 +3,7 @@ import logging
 import pickle
 import re
 import json
+import threading
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 
@@ -114,10 +115,17 @@ def _set_auth_problem(kind, message):
     _auth_problem = {"kind": kind, "message": message}
 
 
+_token_file_lock = threading.Lock()
+
+
 def _save_credentials(credentials):
+    """Guarda las credenciales en token.pickle sin dejar nunca un archivo a medio escribir."""
+    temp_file = f"{TOKEN_PICKLE_FILE}.tmp"
     try:
-        with open(TOKEN_PICKLE_FILE, 'wb') as token:
-            pickle.dump(credentials, token)
+        with _token_file_lock:
+            with open(temp_file, 'wb') as token:
+                pickle.dump(credentials, token)
+            os.replace(temp_file, TOKEN_PICKLE_FILE)
         logging.info(f"Credentials saved to {TOKEN_PICKLE_FILE}")
     except Exception as e:
         logging.error(f"Error saving token file: {e}")
@@ -146,6 +154,8 @@ def get_authenticated_service(interactive=False):
             try:
                 credentials.refresh(Request())
                 logging.info("Credentials refreshed successfully.")
+                # Sin guardarlo, cada pedido volvía a renovar el permiso (unos 0,25 s cada vez)
+                _save_credentials(credentials)
             except RefreshError as e:
                 # Google rechazó el permiso guardado (vencido o revocado): no sirve más.
                 logging.warning(f"Could not refresh credentials: {e}. Need re-authentication.")
@@ -234,9 +244,15 @@ def get_all_subscriptions(youtube_service):
     next_page_token = None
     logging.info("Fetching subscriptions from YouTube API...")
     page_count = 0
-    max_pages = 50
+    max_pages = 100  # 5.000 suscripciones
 
-    while True and page_count < max_pages:
+    while True:
+        if page_count >= max_pages:
+            # Una lista incompleta haría que el refresh archive canales a los que seguís suscripto
+            message = f"YouTube devolvió más de {max_pages} páginas de suscripciones; se canceló para no perder datos."
+            logging.error(message)
+            _set_last_api_error(message=message, context='subscriptions')
+            return None
         page_count += 1
         try:
             request_params = {
@@ -277,9 +293,6 @@ def get_all_subscriptions(youtube_service):
         except Exception as e:
             logging.error(f"An unexpected error occurred while fetching subscriptions page {page_count}: {e}")
             return None
-
-    if page_count >= max_pages:
-        logging.warning(f"Stopped fetching subscriptions after {max_pages} pages. Potential issue?")
 
     logging.info(f"Fetched {len(subscriptions)} subscriptions across {page_count} pages.")
     return subscriptions
@@ -335,7 +348,7 @@ def _format_duration(duration_iso):
     return f"{minutes}:{seconds:02d}"
 
 
-def _load_video_durations(youtube_service, video_ids):
+def load_video_durations(youtube_service, video_ids):
     durations = {}
     if not video_ids:
         return durations
@@ -358,40 +371,45 @@ def _load_video_durations(youtube_service, video_ids):
     return durations
 
 
-def get_new_videos_for_channel(youtube_service, channel_id, channel_title, published_after=None, max_pages=3):
-    """Fetches newest videos for a given channel, optionally after a timestamp.
+def get_new_videos_for_channel(youtube_service, channel_id, channel_title, published_after=None,
+                               max_pages=3, uploads_playlist_id=None, with_durations=True):
+    """Videos más nuevos de un canal, opcionalmente solo los publicados después de `published_after`.
 
-    Uses channel uploads playlist instead of `search.list` to keep quota usage low.
+    Usa la lista de videos subidos del canal en vez de `search.list` para gastar poca cuota.
+    Si se conoce `uploads_playlist_id` se ahorra una consulta. La lista viene del más nuevo
+    al más viejo, así que deja de pedir páginas en cuanto aparece un video anterior a la fecha.
+    Devuelve None si la API falló.
     """
     if not youtube_service:
         return None
 
-    try:
-        clear_last_api_error()
-        channel_response = youtube_service.channels().list(
-            part="contentDetails",
-            id=channel_id,
-            maxResults=1
-        ).execute()
-        channel_items = channel_response.get('items', [])
-        if not channel_items:
-            return []
-        uploads_playlist_id = (
-            channel_items[0]
-            .get('contentDetails', {})
-            .get('relatedPlaylists', {})
-            .get('uploads')
-        )
-        if not uploads_playlist_id:
-            return []
-    except HttpError as e:
-        status, reason, message = _extract_http_error_details(e)
-        _set_last_api_error(status=status, reason=reason, message=message, context='favorite_videos')
-        logging.error(f"YouTube API error fetching uploads playlist for {channel_id}: {e}")
-        return None
-    except Exception as e:
-        logging.error(f"Unexpected error fetching uploads playlist for {channel_id}: {e}")
-        return None
+    if not uploads_playlist_id:
+        try:
+            clear_last_api_error()
+            channel_response = youtube_service.channels().list(
+                part="contentDetails",
+                id=channel_id,
+                maxResults=1
+            ).execute()
+            channel_items = channel_response.get('items', [])
+            if not channel_items:
+                return []
+            uploads_playlist_id = (
+                channel_items[0]
+                .get('contentDetails', {})
+                .get('relatedPlaylists', {})
+                .get('uploads')
+            )
+            if not uploads_playlist_id:
+                return []
+        except HttpError as e:
+            status, reason, message = _extract_http_error_details(e)
+            _set_last_api_error(status=status, reason=reason, message=message, context='favorite_videos')
+            logging.error(f"YouTube API error fetching uploads playlist for {channel_id}: {e}")
+            return None
+        except Exception as e:
+            logging.error(f"Unexpected error fetching uploads playlist for {channel_id}: {e}")
+            return None
 
     videos = []
     page_token = None
@@ -409,36 +427,10 @@ def get_new_videos_for_channel(youtube_service, channel_id, channel_title, publi
                 request_params["pageToken"] = page_token
 
             response = youtube_service.playlistItems().list(**request_params).execute()
-            items = response.get('items', [])
-            if not items:
-                break
-
-            for item in items:
-                snippet = item.get('snippet', {})
-                content_details = item.get('contentDetails', {})
-                video_id = content_details.get('videoId') or snippet.get('resourceId', {}).get('videoId')
-                published_at = content_details.get('videoPublishedAt') or snippet.get('publishedAt')
-                if not video_id:
-                    continue
-                if published_after and published_at and published_at <= published_after:
-                    continue
-
-                videos.append({
-                    "video_id": video_id,
-                    "channel_id": channel_id,
-                    "channel_title": channel_title,
-                    "title": snippet.get('title', 'Untitled'),
-                    "published_at": published_at,
-                    "thumbnail_url": snippet.get('thumbnails', {}).get('medium', {}).get('url') or snippet.get('thumbnails', {}).get('default', {}).get('url'),
-                    "video_url": f"https://www.youtube.com/watch?v={video_id}",
-                    "duration_text": None
-                })
-
-            page_token = response.get('nextPageToken')
-            if not page_token:
-                break
         except HttpError as e:
             status, reason, message = _extract_http_error_details(e)
+            if status == 404 and reason == 'playlistNotFound':
+                return []  # canal sin videos públicos
             _set_last_api_error(status=status, reason=reason, message=message, context='favorite_videos')
             logging.error(f"YouTube API error fetching videos for {channel_id}: {e}")
             return None
@@ -446,12 +438,47 @@ def get_new_videos_for_channel(youtube_service, channel_id, channel_title, publi
             logging.error(f"Unexpected error fetching videos for {channel_id}: {e}")
             return None
 
-    duration_map = _load_video_durations(youtube_service, [video['video_id'] for video in videos])
-    for video in videos:
-        video['duration_text'] = duration_map.get(video['video_id'])
+        items = response.get('items', [])
+        reached_older = False
+        for item in items:
+            snippet = item.get('snippet', {})
+            content_details = item.get('contentDetails', {})
+            video_id = content_details.get('videoId') or snippet.get('resourceId', {}).get('videoId')
+            published_at = content_details.get('videoPublishedAt') or snippet.get('publishedAt')
+            if not video_id:
+                continue
+            if published_after and published_at and published_at <= published_after:
+                reached_older = True
+                continue
+
+            thumbnails = snippet.get('thumbnails', {})
+            videos.append({
+                "video_id": video_id,
+                "channel_id": channel_id,
+                "channel_title": channel_title,
+                "title": snippet.get('title', 'Sin título'),
+                "published_at": published_at,
+                "thumbnail_url": thumbnails.get('medium', {}).get('url') or thumbnails.get('default', {}).get('url'),
+                "video_url": f"https://www.youtube.com/watch?v={video_id}",
+                "duration_text": None
+            })
+
+        page_token = response.get('nextPageToken')
+        if not items or not page_token or reached_older:
+            break
+
+    if with_durations:
+        add_durations(youtube_service, videos)
 
     videos.sort(key=lambda video: video.get('published_at') or '', reverse=True)
     return videos
+
+
+def add_durations(youtube_service, videos):
+    """Completa duration_text de los videos, pidiendo las duraciones de a 50."""
+    duration_map = load_video_durations(youtube_service, [video['video_id'] for video in videos])
+    for video in videos:
+        video['duration_text'] = duration_map.get(video['video_id'])
 
 
 class YouTubeApiError(Exception):
