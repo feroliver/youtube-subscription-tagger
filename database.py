@@ -81,6 +81,33 @@ def _ensure_column(cursor, table, column, ddl):
         cursor.execute(ddl)
 
 
+def duration_text_to_seconds(text):
+    """'1:02:03' → 3723; '4:05' → 245. Texto vacío o inválido → None."""
+    try:
+        parts = [int(part) for part in (text or '').strip().split(':')]
+    except ValueError:
+        return None
+    if not 2 <= len(parts) <= 3:
+        return None
+    seconds = 0
+    for part in parts:
+        seconds = seconds * 60 + part
+    return seconds or None
+
+
+def _backfill_duration_seconds(cursor):
+    """Completa duration_seconds de los videos guardados antes de la 0.4.0, que solo tenían el texto."""
+    rows = cursor.execute(
+        "SELECT video_id, duration_text FROM favorite_video_cache "
+        "WHERE duration_seconds IS NULL AND duration_text IS NOT NULL"
+    ).fetchall()
+    updates = [(duration_text_to_seconds(text), video_id) for video_id, text in rows]
+    updates = [item for item in updates if item[0]]
+    if updates:
+        cursor.executemany("UPDATE favorite_video_cache SET duration_seconds = ? WHERE video_id = ?", updates)
+        logging.info(f"Filled duration_seconds for {len(updates)} cached videos.")
+
+
 def init_db():
     """Initializes the database and creates tables if they don't exist."""
     try:
@@ -147,6 +174,8 @@ def init_db():
                 ('duration_seconds', "ALTER TABLE favorite_video_cache ADD COLUMN duration_seconds INTEGER"),
             ):
                 _ensure_column(cursor, 'favorite_video_cache', column, ddl)
+
+            _backfill_duration_seconds(cursor)
 
         logging.info("Database initialized successfully.")
     except sqlite3.Error:

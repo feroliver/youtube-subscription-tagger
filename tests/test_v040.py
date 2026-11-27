@@ -29,6 +29,24 @@ class DurationTests(unittest.TestCase):
         self.assertIsNone(yt.format_duration(0))
 
 
+class DurationBackfillTests(AppTestCase):
+    def test_text_to_seconds(self):
+        self.assertEqual(db.duration_text_to_seconds('1:02:03'), 3723)
+        self.assertEqual(db.duration_text_to_seconds('0:43'), 43)
+        self.assertIsNone(db.duration_text_to_seconds('raro'))
+        self.assertIsNone(db.duration_text_to_seconds(None))
+
+    def test_old_cached_videos_get_seconds_on_startup(self):
+        # Videos guardados por la 0.3.0: solo duration_text, sin duration_seconds
+        db.add_favorite_videos([fake_video('viejo', seconds=1500)])
+        with db._connect('test') as conn:
+            conn.execute("UPDATE favorite_video_cache SET duration_seconds = NULL")
+        db.init_db()
+        with db._connect('test') as conn:
+            seconds = conn.execute("SELECT duration_seconds FROM favorite_video_cache").fetchone()[0]
+        self.assertEqual(seconds, 1500)
+
+
 class NotesTests(AppTestCase):
     def test_save_note_and_include_it_in_backups(self):
         self.add_channel('a')
